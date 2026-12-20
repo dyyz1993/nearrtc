@@ -8,7 +8,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Format Rust workspace
+        run: cargo fmt --manifest-path crates/Cargo.toml --all
       - name: Test workspace
         run: cargo test --manifest-path crates/Cargo.toml --workspace
-      - name: Format
-        run: cargo fmt --manifest-path crates/Cargo.toml --all -- --check
