@@ -1,0 +1,14 @@
+name: ci
+on:
+  push:
+  pull_request:
+jobs:
+  rust-linux-x86_64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test workspace
+        run: cargo test --manifest-path crates/Cargo.toml --workspace
+      - name: Format
+        run: cargo fmt --manifest-path crates/Cargo.toml --all -- --check
