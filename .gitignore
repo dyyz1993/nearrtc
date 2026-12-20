@@ -1,0 +1,6 @@
+/target/
+*.pcap
+*.pcapng
+reports/*
+!reports/.gitkeep
+.env
