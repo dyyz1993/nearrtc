@@ -1,0 +1,108 @@
+{
+  "profiles": [
+    {
+      "id": "N00",
+      "rtt_ms": 20,
+      "jitter_ms": 0,
+      "loss_pct": 0,
+      "rate_mbps": 100
+    },
+    {
+      "id": "N01",
+      "rtt_ms": 50,
+      "jitter_ms": 10,
+      "loss_pct": 1,
+      "rate_mbps": 35
+    },
+    {
+      "id": "N02",
+      "rtt_ms": 100,
+      "jitter_ms": 20,
+      "loss_pct": 5,
+      "rate_mbps": 35
+    },
+    {
+      "id": "N03",
+      "rtt_ms": 200,
+      "jitter_ms": 50,
+      "loss_pct": 15,
+      "rate_mbps": 8
+    },
+    {
+      "id": "N04",
+      "rtt_ms": 400,
+      "jitter_ms": 100,
+      "loss_pct": 20,
+      "rate_mbps": 8
+    },
+    {
+      "id": "N05",
+      "transition": "50ms/0%/35Mbps -> 400ms/20%/8Mbps"
+    },
+    {
+      "id": "N06",
+      "rtt_ms": 200,
+      "jitter_ms": 50,
+      "burst_loss_pct": 10,
+      "rate_mbps": 8
+    },
+    {
+      "id": "N07",
+      "asymmetric": true
+    }
+  ],
+  "relay_scenarios": [
+    {
+      "id": "M01",
+      "direct": "healthy",
+      "relays": 1
+    },
+    {
+      "id": "M02",
+      "direct": "healthy",
+      "relays": 2
+    },
+    {
+      "id": "M03",
+      "direct": "healthy",
+      "relays": 4
+    },
+    {
+      "id": "M04",
+      "direct": "healthy",
+      "relays": 10
+    },
+    {
+      "id": "M05",
+      "direct": "disabled",
+      "relays": 10
+    },
+    {
+      "id": "M06",
+      "direct": "recovering",
+      "relays": 10
+    },
+    {
+      "id": "M07",
+      "direct": "intermittent",
+      "relays": 10
+    },
+    {
+      "id": "M08",
+      "direct": "healthy",
+      "relays": 10,
+      "heterogeneous": true
+    },
+    {
+      "id": "M09",
+      "direct": "healthy",
+      "relays": 10,
+      "shared_bottleneck": true
+    },
+    {
+      "id": "M10",
+      "direct": "asymmetric",
+      "relays": 10
+    }
+  ]
+}
