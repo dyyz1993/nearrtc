@@ -49,10 +49,13 @@ mod tests {
             rtt_p95_ms: Some(rtt + 5),
             jitter_p95_ms: Some(2),
             loss_ppm: Some(0),
+            reorder_rate_ppm: None,
             estimated_rate_bps: Some(10_000_000),
             send_queue_bytes: 0,
             last_ack_age_ms: Some(10),
             shared_bottleneck_group: None,
+            sample_ts_ms: None,
+            confidence: None,
         }
     }
     #[test]
