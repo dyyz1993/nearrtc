@@ -119,7 +119,7 @@ def run_one(s: dict, run_id: int, mode: str) -> tuple[dict, dict]:
     rtt_target = float(s["rtt_ms"])
     loss_target = float(s["loss_pct"])
     rtt_ok = abs(measurement["estimated_rtt_p50_ms"] - rtt_target) <= max(25.0, rtt_target * 0.15)
-    loss_ok = abs(measurement["measured_loss_pct"] - loss_target) <= 5.0
+    loss_ok = abs(measurement["measured_loss_pct"] - loss_target) <= float(s.get("loss_tolerance_pct", 5.0))
     checks = {
         "rtt_target": rtt_ok,
         "loss_target": loss_ok,
@@ -148,6 +148,9 @@ def run_one(s: dict, run_id: int, mode: str) -> tuple[dict, dict]:
             "rtt_ms": s["rtt_ms"],
             "jitter_ms": s.get("jitter_ms", 0),
             "burst": s.get("burst", 0),
+            "reorder_pct": s.get("reorder_pct", 0),
+            "outage_start_ms": s.get("outage_start_ms", 0),
+            "outage_duration_ms": s.get("outage_duration_ms", 0),
         },
         "policy_metrics": {
             "fps": policy["fps"],

@@ -8,7 +8,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Run seven-scenario UDP smoke matrix
-        run: python3 network-lab/scripts/run_adaptive_matrix.py --packets 200
+        run: python3 network-lab/scripts/run_adaptive_matrix.py --packets 1000
       - name: Validate report schema
         run: |
           python3 - <<'PY'

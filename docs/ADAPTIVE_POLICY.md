@@ -94,6 +94,7 @@ A polished 3D dashboard without these measurements would be a visualization of a
 
 ## Test boundary
 
-`network-lab/scripts/run_adaptive_matrix.py` runs a real UDP loop through a deterministic user-space impairment proxy. It measures observed loss, one-way delay, estimated RTT and jitter for all seven requested link classes under a 20% loss and 200ms RTT target.
+`network-lab/scripts/run_adaptive_matrix.py` runs a real UDP loop through a deterministic user-space impairment proxy that can inject delay, jitter, loss, bursts, capacity caps, reordering and short outages. It measures observed loss, one-way delay, estimated RTT and jitter for all seven requested link classes under a 20% loss and 200ms RTT target.
 
 It does not claim to be a physical WiFi, carrier, LAN radio or cellular measurement. Physical validation requires running the same test on the corresponding hardware or an isolated Linux namespace with `tc netem` privileges. The generated report labels this distinction explicitly.
+

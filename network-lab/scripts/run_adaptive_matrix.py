@@ -184,12 +184,28 @@ class EmulationStats:
 
 
 class UdpImpairmentProxy:
-    def __init__(self, target: tuple[str, int], rtt_ms: int, jitter_ms: int, loss: float, burstiness: float, seed: int):
+    def __init__(
+        self,
+        target: tuple[str, int],
+        rtt_ms: int,
+        jitter_ms: int,
+        loss: float,
+        burstiness: float,
+        seed: int,
+        capacity_mbps: float | None = None,
+        reorder_pct: float = 0.0,
+        outage_start_ms: float = 0.0,
+        outage_duration_ms: float = 0.0,
+    ):
         self.target = target
         self.one_way_ms = max(0.0, rtt_ms / 2.0)
         self.jitter_ms = max(0.0, jitter_ms / 2.0)
         self.loss = clamp(loss, 0.0, 1.0)
         self.burstiness = clamp(burstiness, 0.0, 1.0)
+        self.capacity_bps = max(0.0, float(capacity_mbps or 0.0) * 1_000_000.0)
+        self.reorder_pct = clamp(float(reorder_pct), 0.0, 1.0)
+        self.outage_start_ms = max(0.0, float(outage_start_ms))
+        self.outage_duration_ms = max(0.0, float(outage_duration_ms))
         # Keep the marginal target near the requested loss after adding bursts.
         self.drop_probability = self.loss / (1.0 + self.burstiness * 1.5)
         self.rng = random.Random(seed)
@@ -203,6 +219,8 @@ class UdpImpairmentProxy:
         self.dropped = 0
         self.forwarded = 0
         self.burst_remaining = 0
+        self.started = time.monotonic()
+        self.next_send_at = 0.0
 
     def start(self) -> None:
         self.thread.start()
@@ -238,12 +256,27 @@ class UdpImpairmentProxy:
                 continue
             except OSError:
                 return
-            if self._should_drop():
+            elapsed_ms = (now - self.started) * 1000.0
+            in_outage = (
+                self.outage_duration_ms > 0.0
+                and self.outage_start_ms <= elapsed_ms < self.outage_start_ms + self.outage_duration_ms
+            )
+            if in_outage or self._should_drop():
                 self.dropped += 1
                 continue
-            delay = max(0.0, self.one_way_ms + self.rng.gauss(0.0, self.jitter_ms)) / 1000.0
+            delay_ms = max(0.0, self.one_way_ms + self.rng.gauss(0.0, self.jitter_ms))
+            if self.reorder_pct > 0.0 and self.rng.random() < self.reorder_pct:
+                delay_ms += self.rng.uniform(2.0, max(4.0, self.jitter_ms * 2.0))
+            now_for_schedule = time.monotonic()
+            propagation_at = now_for_schedule + delay_ms / 1000.0
+            send_at = propagation_at
+            if self.capacity_bps > 0.0:
+                tx_start = max(now_for_schedule, self.next_send_at)
+                tx_end = tx_start + (len(payload) * 8.0 / self.capacity_bps)
+                self.next_send_at = tx_end
+                send_at = max(propagation_at, tx_end)
             self.sequence += 1
-            heapq.heappush(self.heap, (time.monotonic() + delay, self.sequence, payload))
+            heapq.heappush(self.heap, (send_at, self.sequence, payload))
 
 
 def run_udp_emulation(s: dict, packets: int) -> EmulationStats:
@@ -251,7 +284,18 @@ def run_udp_emulation(s: dict, packets: int) -> EmulationStats:
     receiver.bind(("127.0.0.1", 0))
     receiver.settimeout(0.01)
     receiver_addr = receiver.getsockname()
-    proxy = UdpImpairmentProxy(receiver_addr, s["rtt_ms"], s["jitter_ms"], s["loss_pct"] / 100.0, s["burst"], s["seed"])
+    proxy = UdpImpairmentProxy(
+        receiver_addr,
+        s["rtt_ms"],
+        s["jitter_ms"],
+        s["loss_pct"] / 100.0,
+        s["burst"],
+        s["seed"],
+        capacity_mbps=s.get("capacity_mbps"),
+        reorder_pct=s.get("reorder_pct", 0.0),
+        outage_start_ms=s.get("outage_start_ms", 0.0),
+        outage_duration_ms=s.get("outage_duration_ms", 0.0),
+    )
     proxy.start()
     sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     received_times: list[float] = []
@@ -276,13 +320,19 @@ def run_udp_emulation(s: dict, packets: int) -> EmulationStats:
 
     drain_thread = threading.Thread(target=drain_receiver, daemon=True)
     drain_thread.start()
+    payload_size = 1200
     try:
         for seq in range(packets):
             stamp = time.monotonic_ns()
-            payload = struct.pack("!IQ", seq, stamp) + bytes(32)
+            payload = struct.pack("!IQ", seq, stamp) + bytes(payload_size - 12)
             sender.sendto(payload, proxy.address)
             time.sleep(interval)
-        time.sleep(max(0.7, s["rtt_ms"] / 1000.0 + 0.35))
+        capacity_mbps = float(s.get("capacity_mbps") or 0.0)
+        capacity_drain = (
+            packets * payload_size * 8.0 / (capacity_mbps * 1_000_000.0)
+            if capacity_mbps > 0.0 else 0.0
+        )
+        time.sleep(max(0.7, s["rtt_ms"] / 1000.0 + 0.35, capacity_drain + 0.35))
     finally:
         receiver_stop.set()
         drain_thread.join(timeout=1)
@@ -330,7 +380,7 @@ def run_matrix(packets: int) -> dict:
             "physical_wifi_or_cellular": False,
             "kernel_netem": False,
             "host": socket.gethostname(),
-            "note": "This run exercises real UDP sockets and deterministic delay/loss in user space. It is not a measurement of a physical WiFi, LAN, P2P radio or cellular carrier.",
+            "note": "This run exercises real UDP sockets and deterministic delay, jitter, loss, burst, optional capacity, reordering and outage injection in user space. It is not a measurement of a physical WiFi, LAN, P2P radio or cellular carrier.",
         },
         "test_targets": {
             "rtt_ms": 200,
@@ -396,3 +446,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

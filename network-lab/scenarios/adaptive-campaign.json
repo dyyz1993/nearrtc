@@ -305,6 +305,24 @@
       "independent_paths": false
     },
     {
+      "id": "REORDER-OUTAGE",
+      "label": "reorder plus short outage",
+      "environment": "home_wifi",
+      "capacity_mbps": 35,
+      "budget_mbps": 35,
+      "rtt_ms": 200,
+      "jitter_ms": 25,
+      "loss_pct": 10,
+      "loss_tolerance_pct": 20,
+      "burst": 0.25,
+      "reorder_pct": 0.35,
+      "outage_start_ms": 250,
+      "outage_duration_ms": 150,
+      "quality": "auto",
+      "class": "impairment",
+      "seed": 2020
+    },
+    {
       "id": "ASYMMETRIC",
       "label": "asymmetric uplink/downlink",
       "environment": "relay_cellular",

@@ -1,12 +1,12 @@
 {
   "schema": "nearrtc.adaptive-policy.v1",
-  "generated_at": "2026-12-21T01:43:55.243263+00:00",
+  "generated_at": "2026-12-21T05:43:09.807533+00:00",
   "execution": {
     "mode": "user_space_udp_impairment_proxy",
     "physical_wifi_or_cellular": false,
     "kernel_netem": false,
-    "host": "e927a274aecf",
-    "note": "This run exercises real UDP sockets and deterministic delay/loss in user space. It is not a measurement of a physical WiFi, LAN, P2P radio or cellular carrier."
+    "host": "7f52fd64f583",
+    "note": "This run exercises real UDP sockets and deterministic delay, jitter, loss, burst, optional capacity, reordering and outage injection in user space. It is not a measurement of a physical WiFi, LAN, P2P radio or cellular carrier."
   },
   "test_targets": {
     "rtt_ms": 200,
@@ -36,7 +36,7 @@
         "burst": 0.2,
         "quality": "auto",
         "seed": 1001,
-        "packets": 1200
+        "packets": 1000
       },
       "policy": {
         "tier": "2k",
@@ -56,15 +56,15 @@
         "score": 91.6
       },
       "measurement": {
-        "sent": 1200,
-        "received": 939,
-        "dropped": 261,
-        "measured_loss_pct": 21.75,
-        "one_way_p50_ms": 100.585691,
-        "one_way_p95_ms": 116.884335,
-        "estimated_rtt_p50_ms": 201.171382,
-        "measured_jitter_ms": 9.931415481487024,
-        "duration_ms": 2052.900941000189
+        "sent": 1000,
+        "received": 769,
+        "dropped": 231,
+        "measured_loss_pct": 23.1,
+        "one_way_p50_ms": 100.605529,
+        "one_way_p95_ms": 116.512476,
+        "estimated_rtt_p50_ms": 201.211058,
+        "measured_jitter_ms": 9.889378929782808,
+        "duration_ms": 1843.6845240003095
       },
       "checks": {
         "rtt_target_200ms": true,
@@ -87,7 +87,7 @@
         "burst": 0.35,
         "quality": "auto",
         "seed": 1002,
-        "packets": 1200
+        "packets": 1000
       },
       "policy": {
         "tier": "720p",
@@ -107,15 +107,15 @@
         "score": 76.3
       },
       "measurement": {
-        "sent": 1200,
-        "received": 985,
-        "dropped": 215,
-        "measured_loss_pct": 17.916666666666668,
-        "one_way_p50_ms": 100.414706,
-        "one_way_p95_ms": 136.205527,
-        "estimated_rtt_p50_ms": 200.829412,
-        "measured_jitter_ms": 22.667583297778435,
-        "duration_ms": 2083.429298999363
+        "sent": 1000,
+        "received": 822,
+        "dropped": 178,
+        "measured_loss_pct": 17.8,
+        "one_way_p50_ms": 100.25920550000001,
+        "one_way_p95_ms": 136.520056,
+        "estimated_rtt_p50_ms": 200.51841100000001,
+        "measured_jitter_ms": 22.644882654138883,
+        "duration_ms": 1859.9603460002072
       },
       "checks": {
         "rtt_target_200ms": true,
@@ -138,7 +138,7 @@
         "burst": 0.1,
         "quality": "original",
         "seed": 1003,
-        "packets": 1200
+        "packets": 1000
       },
       "policy": {
         "tier": "original",
@@ -158,15 +158,15 @@
         "score": 97.1
       },
       "measurement": {
-        "sent": 1200,
-        "received": 955,
-        "dropped": 245,
-        "measured_loss_pct": 20.416666666666668,
-        "one_way_p50_ms": 100.922891,
-        "one_way_p95_ms": 108.015112,
-        "estimated_rtt_p50_ms": 201.845782,
-        "measured_jitter_ms": 4.1218992182128895,
-        "duration_ms": 2097.480183000698
+        "sent": 1000,
+        "received": 788,
+        "dropped": 212,
+        "measured_loss_pct": 21.2,
+        "one_way_p50_ms": 100.6696,
+        "one_way_p95_ms": 107.670172,
+        "estimated_rtt_p50_ms": 201.3392,
+        "measured_jitter_ms": 4.073245202281174,
+        "duration_ms": 1830.5212690002008
       },
       "checks": {
         "rtt_target_200ms": true,
@@ -189,7 +189,7 @@
         "burst": 0.3,
         "quality": "2k",
         "seed": 1004,
-        "packets": 1200
+        "packets": 1000
       },
       "policy": {
         "tier": "2k",
@@ -209,15 +209,15 @@
         "score": 91.0
       },
       "measurement": {
-        "sent": 1200,
-        "received": 947,
-        "dropped": 253,
-        "measured_loss_pct": 21.083333333333336,
-        "one_way_p50_ms": 101.655232,
-        "one_way_p95_ms": 132.757556,
-        "estimated_rtt_p50_ms": 203.310464,
-        "measured_jitter_ms": 19.35848411954578,
-        "duration_ms": 2167.862125999818
+        "sent": 1000,
+        "received": 790,
+        "dropped": 210,
+        "measured_loss_pct": 21.0,
+        "one_way_p50_ms": 99.882795,
+        "one_way_p95_ms": 125.275641,
+        "estimated_rtt_p50_ms": 199.76559,
+        "measured_jitter_ms": 15.316079114033979,
+        "duration_ms": 1849.6231330000228
       },
       "checks": {
         "rtt_target_200ms": true,
@@ -240,7 +240,7 @@
         "burst": 0.22,
         "quality": "2k",
         "seed": 1005,
-        "packets": 1200
+        "packets": 1000
       },
       "policy": {
         "tier": "2k",
@@ -260,15 +260,15 @@
         "score": 91.6
       },
       "measurement": {
-        "sent": 1200,
-        "received": 958,
-        "dropped": 242,
-        "measured_loss_pct": 20.166666666666664,
-        "one_way_p50_ms": 100.18404000000001,
-        "one_way_p95_ms": 122.042613,
-        "estimated_rtt_p50_ms": 200.36808000000002,
-        "measured_jitter_ms": 12.612810359989505,
-        "duration_ms": 2098.927241999263
+        "sent": 1000,
+        "received": 791,
+        "dropped": 209,
+        "measured_loss_pct": 20.9,
+        "one_way_p50_ms": 100.10333,
+        "one_way_p95_ms": 122.173781,
+        "estimated_rtt_p50_ms": 200.20666,
+        "measured_jitter_ms": 12.63118708931588,
+        "duration_ms": 1830.5197969998517
       },
       "checks": {
         "rtt_target_200ms": true,
@@ -291,7 +291,7 @@
         "burst": 0.4,
         "quality": "auto",
         "seed": 1006,
-        "packets": 1200
+        "packets": 1000
       },
       "policy": {
         "tier": "1080p",
@@ -311,15 +311,15 @@
         "score": 84.7
       },
       "measurement": {
-        "sent": 1200,
-        "received": 978,
-        "dropped": 222,
-        "measured_loss_pct": 18.5,
-        "one_way_p50_ms": 102.16539499999999,
-        "one_way_p95_ms": 141.047087,
-        "estimated_rtt_p50_ms": 204.33078999999998,
-        "measured_jitter_ms": 23.601453492449078,
-        "duration_ms": 2138.2121529995857
+        "sent": 1000,
+        "received": 816,
+        "dropped": 184,
+        "measured_loss_pct": 18.4,
+        "one_way_p50_ms": 100.5453785,
+        "one_way_p95_ms": 138.469546,
+        "estimated_rtt_p50_ms": 201.090757,
+        "measured_jitter_ms": 22.939272732286387,
+        "duration_ms": 1836.0599120001098
       },
       "checks": {
         "rtt_target_200ms": true,
@@ -342,7 +342,7 @@
         "burst": 0.6,
         "quality": "auto",
         "seed": 1007,
-        "packets": 1200
+        "packets": 1000
       },
       "policy": {
         "tier": "720p",
@@ -362,15 +362,15 @@
         "score": 74.6
       },
       "measurement": {
-        "sent": 1200,
-        "received": 937,
-        "dropped": 263,
-        "measured_loss_pct": 21.916666666666668,
-        "one_way_p50_ms": 99.208672,
-        "one_way_p95_ms": 162.264228,
-        "estimated_rtt_p50_ms": 198.417344,
-        "measured_jitter_ms": 36.598433124369464,
-        "duration_ms": 2113.0094219997773
+        "sent": 1000,
+        "received": 770,
+        "dropped": 230,
+        "measured_loss_pct": 23.0,
+        "one_way_p50_ms": 99.57024999999999,
+        "one_way_p95_ms": 163.402421,
+        "estimated_rtt_p50_ms": 199.14049999999997,
+        "measured_jitter_ms": 36.66572110603407,
+        "duration_ms": 1841.19917299995
       },
       "checks": {
         "rtt_target_200ms": true,
