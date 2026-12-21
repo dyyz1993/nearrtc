@@ -12,14 +12,21 @@
 //!   `events.jsonl`, driven by the scheduler simulator.
 //! - [`report`]: the `summary.json` counts and static `report.html`,
 //!   built from `events.jsonl` alone.
+//! - [`replay`]: a written `events.jsonl` read back and validated as
+//!   events, with filters by kind and path.
+//! - [`stats`]: repeated-run statistics over N summaries of the same
+//!   scenario: per-metric median, P50, P95, min, max and a confidence
+//!   interval, computed deterministically.
 //! - [`json`]: the minimal strict JSON reader/writer they all share.
 
 pub mod events;
 pub mod fixtures;
 pub mod json;
 pub mod manifest;
+pub mod replay;
 pub mod report;
 pub mod run;
+pub mod stats;
 
 pub use events::{
     class_from_str, class_str, direction_from_str, direction_str, Event, EventError, EventField,
@@ -34,12 +41,19 @@ pub use manifest::{
     commit_sha, for_scenario, now_utc_rfc3339, rustc_version, target_triple, RunManifest,
     MANIFEST_SCHEMA_VERSION,
 };
-pub use report::{escape_html, summarize_events, summarize_jsonl, Summary, SUMMARY_SCHEMA_VERSION};
+pub use replay::{Replay, ReplayError};
+pub use report::{
+    escape_html, summarize_events, summarize_jsonl, Summary, SummaryError, SUMMARY_SCHEMA_VERSION,
+};
 pub use run::{
     read_events_file, run_fixture, run_pipeline, run_pipeline_with, write_events,
     write_events_file, write_manifest_file, FixtureRun, RunError, SESSION_ID,
     SIM_DEFAULT_JITTER_MS, SIM_DEFAULT_LOSS_PPM, SIM_DEFAULT_RTT_P95_MS, SIM_DEFAULT_SEED,
     SIM_DURATION_MS, SIM_TICK_MS,
+};
+pub use stats::{
+    aggregate, confidence_interval, format_stat, metric_stats, metric_values, percentile,
+    summaries_from_dir, MetricStats, StatsError, StatsReport, STATS_SCHEMA_VERSION, Z_95,
 };
 
 #[cfg(test)]
