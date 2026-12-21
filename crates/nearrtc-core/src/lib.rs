@@ -1,7 +1,11 @@
 #![forbid(unsafe_code)]
 
+mod reliability;
 mod session;
 
+pub use reliability::{
+    Outgoing, Pushed, RecvBuffer, Reject, Released, ReorderConfig, SendSequencer, Seq, Stats,
+};
 pub use session::{Direction, ModelError, SessionId, SessionPaths, MAX_RELAY_PATHS};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

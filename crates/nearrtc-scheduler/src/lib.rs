@@ -1,14 +1,18 @@
 #![forbid(unsafe_code)]
 
-//! NearRTC scheduler: path health tracking, direct-first policy and a
-//! deterministic simulator. Zero external dependencies; all randomness comes
-//! from an internal `SplitMix64` and all time is an explicit millisecond
-//! counter, never a wall clock.
+//! NearRTC scheduler: path health tracking, direct-first policy,
+//! shared-bottleneck capacity accounting and a deterministic simulator. Zero
+//! external dependencies; all randomness comes from an internal `SplitMix64`
+//! and all time is an explicit millisecond counter, never a wall clock.
 
+mod bottleneck;
 mod health;
 mod policy;
 mod sim;
 
+pub use bottleneck::{
+    bottleneck_report, session_bottleneck_report, BottleneckGroup, BottleneckReport,
+};
 pub use health::{HealthConfig, HealthTracker, HealthTransition, PathHealth, ReasonCode};
 pub use policy::{DirectFirstPolicy, ScheduleDecision};
 pub use sim::{run_simulation, SimConfig, SimEvent, SimEventKind, SimPath, SimReport, SplitMix64};
