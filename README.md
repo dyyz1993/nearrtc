@@ -35,3 +35,6 @@ Network impairment tests require an isolated namespace or VM; never run against 
 See [ROADMAP](ROADMAP.md), [technical specification](docs/TECHNICAL_SPEC.md), [network matrix](docs/NETWORK_TEST_MATRIX.md), [acceptance](docs/ACCEPTANCE.md).
 
 See [adaptive policy](docs/ADAPTIVE_POLICY.md) and the generated [adaptive report](reports/adaptive-policy-report.html). Run `python3 network-lab/scripts/run_adaptive_matrix.py` for the seven-scenario UDP test.
+
+
+See [execution runbook](docs/EXECUTION_RUNBOOK.md), [acceptance checklist](docs/ACCEPTANCE_CHECKLIST.md) and [campaign manifest](network-lab/scenarios/adaptive-campaign.json). GLN 5.3 Flash can repeat the checked-in campaign command while GLN 5.4 reviews the resulting artifacts.

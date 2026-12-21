@@ -1,0 +1,35 @@
+{
+  "schema": "nearrtc.adaptive-campaign.v1",
+  "campaign_id": "adaptive-matrix-v1",
+  "defaults": {
+    "loss_pct": 20,
+    "rtt_ms": 200,
+    "jitter_ms": 20,
+    "fps_floor": 30,
+    "zero_wait": true,
+    "engineering_runs": 10,
+    "release_runs": 30
+  },
+  "scenarios": [
+    {"id":"WIFI-HOME-BASE","label":"WiFi / 家庭带宽 / baseline","environment":"home_wifi","capacity_mbps":100,"budget_mbps":35,"rtt_ms":20,"jitter_ms":5,"loss_pct":0,"burst":0.05,"quality":"auto","class":"baseline","seed":2001},
+    {"id":"WIFI-HOME-EXTREME","label":"WiFi / 家庭带宽 / 20% loss","environment":"home_wifi","capacity_mbps":80,"budget_mbps":35,"rtt_ms":200,"jitter_ms":20,"loss_pct":20,"burst":0.20,"quality":"auto","class":"extreme","seed":2002},
+    {"id":"WIFI-HOTSPOT-BASE","label":"WiFi / 热点 / baseline","environment":"hotspot_wifi","capacity_mbps":35,"budget_mbps":15,"rtt_ms":40,"jitter_ms":15,"loss_pct":1,"burst":0.15,"quality":"auto","class":"baseline","seed":2003},
+    {"id":"WIFI-HOTSPOT-EXTREME","label":"WiFi / 热点 / 20% loss","environment":"hotspot_wifi","capacity_mbps":25,"budget_mbps":15,"rtt_ms":200,"jitter_ms":45,"loss_pct":20,"burst":0.35,"quality":"auto","class":"extreme","seed":2004},
+    {"id":"LAN-BASE","label":"LAN / baseline","environment":"lan","capacity_mbps":300,"budget_mbps":100,"rtt_ms":5,"jitter_ms":2,"loss_pct":0,"burst":0.02,"quality":"original","class":"baseline","seed":2005},
+    {"id":"LAN-EXTREME","label":"LAN / 20% loss","environment":"lan","capacity_mbps":250,"budget_mbps":100,"rtt_ms":200,"jitter_ms":8,"loss_pct":20,"burst":0.10,"quality":"original","class":"extreme","seed":2006},
+    {"id":"OVERLAY-LAN-BASE","label":"Overlay LAN / baseline","environment":"overlay_lan","capacity_mbps":80,"budget_mbps":35,"rtt_ms":40,"jitter_ms":15,"loss_pct":1,"burst":0.15,"quality":"auto","class":"baseline","seed":2007},
+    {"id":"OVERLAY-LAN-EXTREME","label":"Overlay LAN / 20% loss","environment":"overlay_lan","capacity_mbps":50,"budget_mbps":35,"rtt_ms":200,"jitter_ms":30,"loss_pct":20,"burst":0.30,"quality":"2k","class":"extreme","seed":2008},
+    {"id":"P2P-WIFI-BASE","label":"P2P WiFi / baseline","environment":"p2p_wifi","capacity_mbps":120,"budget_mbps":60,"rtt_ms":25,"jitter_ms":8,"loss_pct":1,"burst":0.10,"quality":"auto","class":"baseline","seed":2009},
+    {"id":"P2P-WIFI-EXTREME","label":"P2P WiFi / 20% loss","environment":"p2p_wifi","capacity_mbps":100,"budget_mbps":60,"rtt_ms":200,"jitter_ms":25,"loss_pct":20,"burst":0.22,"quality":"2k","class":"extreme","seed":2010},
+    {"id":"RELAY-WIFI-BASE","label":"WiFi relay / baseline","environment":"relay_wifi","capacity_mbps":50,"budget_mbps":25,"rtt_ms":60,"jitter_ms":20,"loss_pct":5,"burst":0.25,"quality":"auto","class":"baseline","seed":2011},
+    {"id":"RELAY-WIFI-EXTREME","label":"WiFi relay / 20% loss","environment":"relay_wifi","capacity_mbps":35,"budget_mbps":25,"rtt_ms":200,"jitter_ms":45,"loss_pct":20,"burst":0.40,"quality":"auto","class":"extreme","seed":2012},
+    {"id":"RELAY-CELL-BASE","label":"Cellular relay / baseline","environment":"relay_cellular","capacity_mbps":25,"budget_mbps":15,"rtt_ms":80,"jitter_ms":35,"loss_pct":5,"burst":0.35,"quality":"auto","class":"baseline","seed":2013},
+    {"id":"RELAY-CELL-EXTREME","label":"Cellular relay / 20% loss","environment":"relay_cellular","capacity_mbps":35,"budget_mbps":15,"rtt_ms":200,"jitter_ms":70,"loss_pct":20,"burst":0.60,"quality":"auto","class":"extreme","seed":2014},
+    {"id":"TRANSITION-DOWN","label":"capacity downshift","environment":"home_wifi","capacity_mbps":80,"budget_mbps":35,"rtt_ms":200,"jitter_ms":25,"loss_pct":20,"burst":0.30,"quality":"original","class":"transition","seed":2015,"phases":[{"name":"clean","seconds":10,"capacity_mbps":80,"loss_pct":1,"rtt_ms":40},{"name":"degraded","seconds":10,"capacity_mbps":8,"loss_pct":20,"rtt_ms":200}]},
+    {"id":"TRANSITION-UP","label":"capacity recovery","environment":"home_wifi","capacity_mbps":80,"budget_mbps":35,"rtt_ms":200,"jitter_ms":25,"loss_pct":20,"burst":0.30,"quality":"original","class":"transition","seed":2016,"phases":[{"name":"degraded","seconds":10,"capacity_mbps":8,"loss_pct":20,"rtt_ms":200},{"name":"recovering","seconds":10,"capacity_mbps":35,"loss_pct":5,"rtt_ms":80},{"name":"stable","seconds":10,"capacity_mbps":80,"loss_pct":1,"rtt_ms":40}]},
+    {"id":"PATH-FAILOVER","label":"direct to relay failover","environment":"relay_wifi","capacity_mbps":35,"budget_mbps":25,"rtt_ms":200,"jitter_ms":45,"loss_pct":20,"burst":0.40,"quality":"auto","class":"path_event","seed":2017,"path_event":"direct_failure"},
+    {"id":"SHARED-BOTTLENECK","label":"multipath shared bottleneck","environment":"overlay_lan","capacity_mbps":50,"budget_mbps":35,"rtt_ms":200,"jitter_ms":30,"loss_pct":20,"burst":0.30,"quality":"2k","class":"multipath","seed":2018,"independent_paths":false},
+    {"id":"ASYMMETRIC","label":"asymmetric uplink/downlink","environment":"relay_cellular","capacity_mbps":35,"budget_mbps":15,"rtt_ms":200,"jitter_ms":70,"loss_pct":20,"burst":0.60,"quality":"auto","class":"asymmetric","seed":2019,"uplink_loss_pct":25,"downlink_loss_pct":15}
+  ]
+}
+

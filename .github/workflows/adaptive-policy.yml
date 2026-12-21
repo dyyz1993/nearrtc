@@ -20,3 +20,18 @@ jobs:
           assert all(row['policy']['fps'] >= 30 for row in data['scenarios'])
           print('validated', len(data['scenarios']), 'scenarios')
           PY
+
+      - name: Run checked-in campaign pipeline
+        run: python3 network-lab/scripts/run_campaign.py --campaign network-lab/scenarios/adaptive-campaign.json --mode model --runs 2 --output reports/campaign/ci-smoke
+      - name: Validate campaign artifacts
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path('reports/campaign/ci-smoke')
+          assert all((p / name).exists() for name in ['manifest.json', 'metrics.jsonl', 'events.jsonl', 'summary.json', 'report.html', 'checklist.md'])
+          data = json.loads((p / 'summary.json').read_text())
+          assert data['total_runs'] > 0
+          assert data['pass_rate'] == 1.0
+          print('validated campaign', data['campaign_id'], data['total_runs'], 'rows')
+          PY
