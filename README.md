@@ -28,7 +28,10 @@ A proprietary multipath overlay is not automatically browser WebRTC. Document wh
 cargo test --manifest-path crates/Cargo.toml --workspace
 cargo fmt --manifest-path crates/Cargo.toml --all -- --check
 bash network-lab/scripts/check-host.sh
+python3 network-lab/scripts/run_adaptive_matrix.py
 ```
 Network impairment tests require an isolated namespace or VM; never run against a production interface.
 
 See [ROADMAP](ROADMAP.md), [technical specification](docs/TECHNICAL_SPEC.md), [network matrix](docs/NETWORK_TEST_MATRIX.md), [acceptance](docs/ACCEPTANCE.md).
+
+See [adaptive policy](docs/ADAPTIVE_POLICY.md) and the generated [adaptive report](reports/adaptive-policy-report.html). Run `python3 network-lab/scripts/run_adaptive_matrix.py` for the seven-scenario UDP test.

@@ -1,0 +1,18 @@
+{
+  "schema": "nearrtc.adaptive-matrix.v1",
+  "targets": {
+    "rtt_ms": 200,
+    "loss_pct": 20,
+    "fps_floor": 30,
+    "zero_wait": true
+  },
+  "scenarios": [
+    {"id":"WIFI-HOME", "label":"WiFi / 家庭带宽", "environment":"home_wifi", "capacity_mbps":80, "budget_mbps":35, "jitter_ms":20, "burstiness":0.20, "quality":"auto"},
+    {"id":"WIFI-HOTSPOT", "label":"WiFi / 手机热点", "environment":"hotspot_wifi", "capacity_mbps":25, "budget_mbps":15, "jitter_ms":45, "burstiness":0.35, "quality":"auto"},
+    {"id":"LAN", "label":"局域网 / 真实同网段", "environment":"lan", "capacity_mbps":250, "budget_mbps":100, "jitter_ms":8, "burstiness":0.10, "quality":"original"},
+    {"id":"OVERLAY-LAN", "label":"局域网 / Overlay 组网", "environment":"overlay_lan", "capacity_mbps":50, "budget_mbps":35, "jitter_ms":30, "burstiness":0.30, "quality":"2k"},
+    {"id":"P2P-WIFI", "label":"P2P / WiFi 直连", "environment":"p2p_wifi", "capacity_mbps":100, "budget_mbps":60, "jitter_ms":25, "burstiness":0.22, "quality":"2k"},
+    {"id":"RELAY-WIFI", "label":"中继 / WiFi 出口", "environment":"relay_wifi", "capacity_mbps":35, "budget_mbps":25, "jitter_ms":45, "burstiness":0.40, "quality":"auto"},
+    {"id":"RELAY-CELL", "label":"中继 / 蜂窝出口", "environment":"relay_cellular", "capacity_mbps":35, "budget_mbps":15, "jitter_ms":70, "burstiness":0.60, "quality":"auto"}
+  ]
+}

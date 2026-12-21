@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+mod adaptive;
+pub use adaptive::*;
+
 use nearrtc_core::{PathId, PathKind, PathMetrics, PathState, TrafficClass};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
