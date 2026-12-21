@@ -12,6 +12,25 @@ pub struct ScheduleDecision {
     pub reason: &'static str,
 }
 
+#[derive(Clone, Debug)]
+pub struct AdaptivePathPlan {
+    pub schedule: ScheduleDecision,
+    pub policy: PolicyDecision,
+}
+
+/// Combine the existing Direct/Relay path choice with the adaptive media
+/// policy. The path selector remains Direct-first; the policy controls
+/// bitrate, FEC, frame deadline behavior and quality adaptation.
+pub fn plan_adaptive(
+    paths: &[PathMetrics],
+    traffic: TrafficClass,
+    input: &PolicyInput,
+) -> Option<AdaptivePathPlan> {
+    let schedule = direct_first_baseline(paths, traffic)?;
+    let policy = AdaptivePolicy::decide(input);
+    Some(AdaptivePathPlan { schedule, policy })
+}
+
 /// Conservative baseline: healthy Direct first; otherwise healthy Relay with
 /// lowest measured P95 RTT. No striping or bandwidth aggregation yet.
 pub fn direct_first_baseline(paths: &[PathMetrics], _traffic: TrafficClass)
@@ -61,5 +80,13 @@ mod tests {
     fn none_when_no_healthy_path() {
         let paths = vec![p(1, PathKind::Direct, PathState::Failed, 20)];
         assert!(direct_first_baseline(&paths, TrafficClass::Bulk).is_none());
+    }
+
+    #[test]
+    fn adaptive_plan_combines_path_and_media_policy() {
+        let paths = vec![p(1, PathKind::Direct, PathState::Healthy, 200)];
+        let plan = plan_adaptive(&paths, TrafficClass::VideoDelta, &PolicyInput::default()).unwrap();
+        assert_eq!(plan.schedule.primary, PathId(1));
+        assert!(plan.policy.zero_wait);
     }
 }
