@@ -124,3 +124,13 @@ A user-space UDP proxy validates the controller, impairment injection, statistic
 
 Automatic detection and adaptation after a user receives the device is the product goal. It can be called release-ready only after the physical link matrix passes. CI emulation alone cannot establish that claim.
 
+
+## 10. 参数扫描和容量边界
+
+在需要一次性检查更多阈值时，先跑确定性的模型扫描：
+
+    python3 network-lab/scripts/run_campaign.py --campaign network-lab/scenarios/adaptive-campaign.json --mode model --runs 3 --include-sweep --output reports/campaign/model-sweep
+
+该选项会对七类链路分别扫描 0、1、5、10、15、20、30 percent loss，20、80、200、300、500 ms RTT，以及 8、35、100、200、300 Mbps capacity。它还会展开 manifest 中的 clean、degraded、recovering phase。
+
+8 Mbps 这类低容量场景可能无法同时承载 30 FPS、目标画质和 FEC。报告会把这种结果标成 BOUNDARY，保留失败的预算检查，不把它伪装成 PASS。只有没有硬失败且没有未决边界的报告才会将 release_ready 设为 true。

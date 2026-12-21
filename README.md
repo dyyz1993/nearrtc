@@ -38,3 +38,5 @@ See [adaptive policy](docs/ADAPTIVE_POLICY.md) and the generated [adaptive repor
 
 
 See [execution runbook](docs/EXECUTION_RUNBOOK.md), [acceptance checklist](docs/ACCEPTANCE_CHECKLIST.md) and [campaign manifest](network-lab/scenarios/adaptive-campaign.json). GLN 5.3 Flash can repeat the checked-in campaign command while GLN 5.4 reviews the resulting artifacts.
+
+For deterministic threshold coverage, add `--include-sweep` to the campaign command. It runs model sweeps across loss, RTT and capacity values and marks infeasible low-capacity cases as `BOUNDARY` instead of hiding them.
