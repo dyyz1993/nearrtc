@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NearTC — WebRTC interoperability probe</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 780px; padding: 0 1rem; }
+  h1 { font-size: 1.3rem; }
+  h2 { font-size: 1.05rem; margin-top: 1.6rem; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  th, td { border: 1px solid #8886; padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+  th { width: 42%; font-weight: 600; }
+  td.ok { color: #0a7d28; font-weight: 600; }
+  td.bad { color: #b3261e; font-weight: 600; }
+  code { background: #8881; padding: 0 0.25rem; border-radius: 3px; }
+  pre { background: #8881; padding: 0.6rem; overflow-x: auto; font-size: 12px; max-height: 16rem; }
+</style>
+</head>
+<body>
+<h1>WebRTC interoperability probe</h1>
+<p>
+  Two <code>RTCPeerConnection</code> peers live in this one document. They exchange an SDP
+  offer/answer and trickle ICE candidates entirely in JavaScript — no signaling server, no media
+  server, no TURN. The initiator opens a DataChannel; the receiver echoes every message back so the
+  initiator can measure a round trip.
+</p>
+
+<h2>Result</h2>
+<table>
+  <tbody>
+    <tr><th>ICE state (initiator / receiver)</th><td id="cell-ice">…</td></tr>
+    <tr><th>DTLS / SCTP state</th><td id="cell-dtls">…</td></tr>
+    <tr><th>DataChannel state</th><td id="cell-dc">…</td></tr>
+    <tr><th>Message round-trip</th><td id="cell-rtt">…</td></tr>
+    <tr><th>Candidate pair type (local / remote)</th><td id="cell-pair">…</td></tr>
+    <tr><th>ICE candidates trickled (initiator / receiver)</th><td id="cell-trickle">…</td></tr>
+    <tr><th>Probe messages sent / acknowledged</th><td id="cell-probes">…</td></tr>
+    <tr><th>Overall</th><td id="cell-ok">…</td></tr>
+  </tbody>
+</table>
+
+<h2>Machine-readable result</h2>
+<p>Automation reads <code>window.__NEARTC_INTEROP__</code> (JSON-serializable, <code>done: true</code> when finished).</p>
+
+<h2>Log</h2>
+<pre id="log"></pre>
+
+<script>
+'use strict';
+(function () {
+  const TIMEOUT_MS = 20000;
+  const PROBE_INTERVAL_MS = 300;
+  const MAX_PROBE_ATTEMPTS = 8;
+
+  const result = {
+    schema: 'neartc-interop/1',
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    durationMs: null,
+    done: false,
+    ok: false,
+    reason: null,
+    userAgent: navigator.userAgent,
+    iceServers: [],
+    initiator: { role: 'initiator (offerer, sends probes)', ice: { state: 'new', trickled: 0, applied: 0, endOfCandidates: false }, connection: 'new' },
+    receiver:  { role: 'receiver (answerer, echoes)',        ice: { state: 'new', trickled: 0, applied: 0, endOfCandidates: false }, connection: 'new' },
+    signaling: 'negotiating',
+    dtlsState: 'new',
+    sctpState: null,
+    dataChannelState: 'new',
+    echoChannelState: 'new',
+    rttMs: null,
+    candidatePair: null,
+    probes: { sent: 0, acked: 0, attempts: 0 },
+    errors: [],
+    log: [],
+  };
+  // Exposed for automation before any async work starts, so a driver can
+  // distinguish "page crashed" from "still running".
+  window.__NEARTC_INTEROP__ = result;
+
+  const params = new URLSearchParams(location.search);
+  const stunHost = params.get('stun');
+  const iceConfig = stunHost ? { iceServers: [{ urls: ['stun:' + stunHost] }] } : {};
+  result.iceServers = stunHost ? ['stun:' + stunHost] : [];
+
+  const t0 = performance.now();
+  let finalized = false;
+
+  const logEl = document.getElementById('log');
+  function log(msg) {
+    const line = '[' + new Date().toISOString() + '] ' + msg;
+    result.log.push(line);
+    if (result.log.length > 200) result.log.shift();
+    logEl.textContent += (logEl.textContent ? '\n' : '') + line;
+  }
+  function recordError(where, err) {
+    const msg = where + ': ' + ((err && (err.message || err.name)) || String(err));
+    result.errors.push(msg);
+    log('ERROR ' + msg);
+    render();
+  }
+
+  // ------------------------------------------------------------------ peers
+
+  const pc1 = new RTCPeerConnection(iceConfig); // initiator: creates the DataChannel
+  const pc2 = new RTCPeerConnection(iceConfig); // receiver: echoes
+
+  const pendingCandidates = new Map(); // pc -> candidates buffered before its remote description
+  function queueFor(pc) {
+    let q = pendingCandidates.get(pc);
+    if (!q) { q = []; pendingCandidates.set(pc, q); }
+    return q;
+  }
+  function deliver(pc, candidate, side) {
+    pc.addIceCandidate(candidate)
+      .then(() => { result[side].ice.applied += 1; })
+      .catch((err) => recordError('addIceCandidate(' + side + ')', err));
+  }
+  function flushQueue(pc, side) {
+    const q = queueFor(pc);
+    pendingCandidates.set(pc, []);
+    for (const c of q) deliver(pc, c, side);
+  }
+  // Trickle ICE: candidates from one peer are fed straight into the other.
+  function wireIce(fromPc, toPc, fromSide, toSide) {
+    fromPc.onicecandidate = (ev) => {
+      if (ev.candidate) {
+        result[fromSide].ice.trickled += 1;
+        if (toPc.remoteDescription) deliver(toPc, ev.candidate, toSide);
+        else queueFor(toPc).push(ev.candidate); // remote description not applied yet
+      } else {
+        result[fromSide].ice.endOfCandidates = true; // null candidate = end-of-candidates
+        log(fromSide + ': end-of-candidates');
+      }
+    };
+    fromPc.onicecandidateerror = (ev) => recordError('icecandidateerror(' + fromSide + ')', ev.errorText || ev);
+  }
+
+  function watch(pc, side) {
+    pc.oniceconnectionstatechange = () => {
+      result[side].ice.state = pc.iceConnectionState;
+      log(side + ' ice: ' + pc.iceConnectionState);
+      render();
+      maybeFinalize();
+    };
+    pc.onconnectionstatechange = () => {
+      result[side].connection = pc.connectionState;
+      log(side + ' connection: ' + pc.connectionState);
+      refreshTransport();
+    };
+  }
+  watch(pc1, 'initiator');
+  watch(pc2, 'receiver');
+  wireIce(pc1, pc2, 'initiator', 'receiver');
+  wireIce(pc2, pc1, 'receiver', 'initiator');
+
+  async function refreshTransport() {
+    try {
+      const stats = await pc1.getStats();
+      stats.forEach((s) => {
+        if (s.type === 'transport') {
+          if (s.dtlsState) result.dtlsState = s.dtlsState;
+          if (s.sctpState) result.sctpState = s.sctpState;
+        }
+      });
+      if (pc1.sctp && pc1.sctp.state) result.sctpState = pc1.sctp.state;
+    } catch (err) {
+      recordError('getStats(transport)', err);
+    }
+    render();
+    maybeFinalize();
+  }
+
+  // ------------------------------------------------------------- data channel
+
+  const dc = pc1.createDataChannel('neartc-probe', { ordered: true });
+  result.dataChannelState = dc.readyState;
+  let ackSeen = false;
+
+  dc.onopen = () => {
+    result.dataChannelState = 'open';
+    log('data channel open');
+    render();
+    sendProbe();
+    maybeFinalize();
+  };
+  dc.onclose = () => { result.dataChannelState = 'closed'; render(); };
+  dc.onerror = (ev) => recordError('datachannel', ev.error || ev);
+  dc.onmessage = (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg && msg.type === 'probe') {
+      if (!ackSeen) {
+        result.rttMs = Math.round((performance.now() - msg.t0) * 1000) / 1000;
+        ackSeen = true;
+        log('probe ack received, rtt=' + result.rttMs + 'ms');
+      }
+      result.probes.acked += 1;
+      render();
+      maybeFinalize();
+    }
+  };
+
+  function sendProbe() {
+    if (finalized || result.dataChannelState !== 'open' || ackSeen) return;
+    if (result.probes.attempts >= MAX_PROBE_ATTEMPTS) {
+      finalize(false, 'probe message not acknowledged after ' + MAX_PROBE_ATTEMPTS + ' attempts');
+      return;
+    }
+    result.probes.attempts += 1;
+    result.probes.sent += 1;
+    const payload = JSON.stringify({ type: 'probe', seq: result.probes.attempts, t0: performance.now(), payload: 'neartc' });
+    try { dc.send(payload); log('probe #' + result.probes.attempts + ' sent'); }
+    catch (err) { recordError('dc.send', err); }
+    setTimeout(sendProbe, PROBE_INTERVAL_MS);
+  }
+
+  pc2.ondatachannel = (ev) => {
+    const echo = ev.channel;
+    result.echoChannelState = echo.readyState;
+    echo.onopen = () => { result.echoChannelState = 'open'; render(); };
+    echo.onclose = () => { result.echoChannelState = 'closed'; render(); };
+    echo.onmessage = (m) => { if (echo.readyState === 'open') echo.send(m.data); }; // echo verbatim
+  };
+
+  // -------------------------------------------------------------- signaling
+
+  async function negotiate() {
+    log('creating offer');
+    const offer = await pc1.createOffer();
+    await pc1.setLocalDescription(offer);
+    await pc2.setRemoteDescription(pc1.localDescription);
+    flushQueue(pc2, 'receiver');
+    const answer = await pc2.createAnswer();
+    await pc2.setLocalDescription(answer);
+    await pc1.setRemoteDescription(pc2.localDescription);
+    flushQueue(pc1, 'initiator');
+    result.signaling = 'offer/answer exchanged in-page, ICE trickling';
+    log('offer/answer exchanged');
+    render();
+    refreshTransport();
+  }
+
+  // ------------------------------------------------------------- finalize
+
+  async function selectedCandidatePair(pc) {
+    const stats = await pc.getStats();
+    let pair = null;
+    const nominated = [];
+    stats.forEach((s) => {
+      if (s.type !== 'candidate-pair') return;
+      if (s.selected) pair = s;
+      else if (s.state === 'succeeded' && s.nominated) nominated.push(s);
+    });
+    if (!pair && nominated.length) pair = nominated[nominated.length - 1];
+    if (!pair) return null;
+    const summarize = (c) => c ? {
+      type: c.candidateType ?? null, protocol: c.protocol ?? null,
+      address: c.address ?? null, port: c.port ?? null, url: c.url ?? null,
+    } : null;
+    return {
+      state: s0(pair.state),
+      selected: pair.selected === true,
+      nominated: pair.nominated === true,
+      local: summarize(stats.get(pair.localCandidateId)),
+      remote: summarize(stats.get(pair.remoteCandidateId)),
+      currentRoundTripTime: typeof pair.currentRoundTripTime === 'number' ? pair.currentRoundTripTime : null,
+    };
+    function s0(v) { return v ?? null; }
+  }
+
+  function conditionsMet() {
+    return ['connected', 'completed'].includes(result.initiator.ice.state)
+      && ['connected', 'completed'].includes(result.receiver.ice.state)
+      && result.dtlsState === 'connected'
+      && result.sctpState === 'connected'
+      && result.dataChannelState === 'open'
+      && result.rttMs !== null;
+  }
+
+  function maybeFinalize() {
+    if (!finalized && conditionsMet()) finalize(true, null);
+  }
+
+  async function finalize(ok, reason) {
+    if (finalized) return;
+    finalized = true;
+    clearInterval(transportTimer);
+    result.done = true;
+    result.ok = ok;
+    result.reason = reason;
+    try { result.candidatePair = await selectedCandidatePair(pc1); }
+    catch (err) { recordError('getStats(candidate-pair)', err); }
+    result.finishedAt = new Date().toISOString();
+    result.durationMs = Math.round(performance.now() - t0);
+    log(ok ? 'PASS' : 'FAIL: ' + reason);
+    render();
+  }
+
+  setTimeout(() => {
+    if (!finalized) {
+      finalize(false, 'timeout after ' + TIMEOUT_MS + 'ms; ice=' + result.initiator.ice.state
+        + ' dtls=' + result.dtlsState + ' sctp=' + result.sctpState
+        + ' dc=' + result.dataChannelState + ' rttMs=' + result.rttMs);
+    }
+  }, TIMEOUT_MS);
+
+  // connectionstatechange can freeze on an earlier value (e.g. dtls captured
+  // while still "connecting"), so poll the transport stats until done.
+  const transportTimer = setInterval(() => {
+    if (finalized) { clearInterval(transportTimer); return; }
+    refreshTransport();
+  }, 250);
+
+  // ----------------------------------------------------------------- render
+
+  const cells = {
+    ice: document.getElementById('cell-ice'),
+    dtls: document.getElementById('cell-dtls'),
+    dc: document.getElementById('cell-dc'),
+    rtt: document.getElementById('cell-rtt'),
+    pair: document.getElementById('cell-pair'),
+    trickle: document.getElementById('cell-trickle'),
+    probes: document.getElementById('cell-probes'),
+    ok: document.getElementById('cell-ok'),
+  };
+  function set(cell, text, good) {
+    cell.textContent = text;
+    if (good === true) cell.className = 'ok';
+    else if (good === false) cell.className = 'bad';
+    else cell.className = '';
+  }
+  function render() {
+    const pair = result.candidatePair;
+    set(cells.ice, result.initiator.ice.state + ' / ' + result.receiver.ice.state,
+      conditionsMet() ? true : (result.initiator.ice.state === 'failed' ? false : null));
+    set(cells.dtls, result.dtlsState + ' / ' + (result.sctpState ?? '?'),
+      result.dtlsState === 'connected' && result.sctpState === 'connected' ? true : null);
+    set(cells.dc, result.dataChannelState + ' (echo: ' + result.echoChannelState + ')',
+      result.dataChannelState === 'open' ? true : (result.dataChannelState === 'failed' ? false : null));
+    set(cells.rtt, result.rttMs === null ? '—' : result.rttMs + ' ms', result.rttMs !== null ? true : null);
+    set(cells.pair, pair ? pair.local.type + ' / ' + pair.remote.type + (pair.state ? '  (' + pair.state + ')' : '') : '…',
+      pair ? null : null);
+    set(cells.trickle, result.initiator.ice.trickled + ' / ' + result.receiver.ice.trickled, null);
+    set(cells.probes, result.probes.sent + ' / ' + result.probes.acked, result.probes.acked > 0 ? true : null);
+    if (result.done) {
+      set(cells.ok, result.ok ? 'PASS' : 'FAIL — ' + (result.reason || 'unknown'), result.ok);
+    } else {
+      set(cells.ok, 'running…', null);
+    }
+  }
+
+  window.addEventListener('error', (ev) => recordError('window.onerror', ev.message));
+  window.addEventListener('unhandledrejection', (ev) => recordError('unhandledrejection', ev.reason));
+
+  log('probe page loaded, iceServers=' + JSON.stringify(result.iceServers));
+  render();
+  negotiate().catch((err) => finalize(false, 'negotiation failed: ' + (err && err.message)));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+name: webrtc-interop
+on:
+  push:
+    paths:
+      - 'web-rtc/**'
+      - '.github/workflows/webrtc-interop.yml'
+  pull_request:
+    paths:
+      - 'web-rtc/**'
+      - '.github/workflows/webrtc-interop.yml'
+  workflow_dispatch:
+
+jobs:
+  chrome-interop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22' # built-in WebSocket client for the CDP driver
+      - name: Install Google Chrome
+        run: |
+          wget -qO- https://dl.google.com/linux/linux_signing_key.pub | sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/google-chrome.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" | sudo tee /etc/apt/sources.list.d/google-chrome.list
+          sudo apt-get update
+          sudo apt-get install -y google-chrome-stable
+      - name: Run WebRTC interoperability smoke test
+        run: bash web-rtc/smoke.sh
+      - name: Upload interop result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: webrtc-interop-result
+          path: web-rtc/interop-result.json
+          if-no-files-found: warn

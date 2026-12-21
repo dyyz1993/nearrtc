@@ -27,6 +27,17 @@ pub enum ReasonCode {
     DegradedRelaySelected,
     /// Every path was rejected; no decision exists.
     NoUsablePath,
+    // Scheduling-mode reasons (simulator Slice I).
+    /// Striping: packet placed on this path by the capacity-weighted
+    /// round robin.
+    StripedByCapacity,
+    /// SelectiveReplication: realtime class duplicated onto this path.
+    ReplicatedRealtime,
+    /// SelectiveReplication: tolerant class kept on a single path.
+    BulkSinglePath,
+    /// SelectiveReplication: realtime class had only one usable path to
+    /// ride, so no replica exists.
+    SinglePathNoReplica,
     // Health-transition reasons.
     /// Fresh, good-quality samples confirm the path.
     FreshSamplesConfirmed,
@@ -61,6 +72,10 @@ impl ReasonCode {
             ReasonCode::DegradedDirectSelected => "degraded_direct_selected",
             ReasonCode::DegradedRelaySelected => "degraded_relay_selected",
             ReasonCode::NoUsablePath => "no_usable_path",
+            ReasonCode::StripedByCapacity => "striped_by_capacity",
+            ReasonCode::ReplicatedRealtime => "replicated_realtime",
+            ReasonCode::BulkSinglePath => "bulk_single_path",
+            ReasonCode::SinglePathNoReplica => "single_path_no_replica",
             ReasonCode::FreshSamplesConfirmed => "fresh_samples_confirmed",
             ReasonCode::DirectRecovered => "direct_recovered",
             ReasonCode::LossDegraded => "loss_degraded",
@@ -428,6 +443,10 @@ mod tests {
             ReasonCode::DegradedDirectSelected,
             ReasonCode::DegradedRelaySelected,
             ReasonCode::NoUsablePath,
+            ReasonCode::StripedByCapacity,
+            ReasonCode::ReplicatedRealtime,
+            ReasonCode::BulkSinglePath,
+            ReasonCode::SinglePathNoReplica,
             ReasonCode::FreshSamplesConfirmed,
             ReasonCode::DirectRecovered,
             ReasonCode::LossDegraded,

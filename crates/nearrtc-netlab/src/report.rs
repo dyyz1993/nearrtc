@@ -11,11 +11,12 @@
 //! same counts as a static page of plain tables: no script, no images, no
 //! external assets, every dynamic value HTML-escaped.
 
+use core::fmt;
 use std::path::Path;
 
 use nearrtc_core::{PathId, TrafficClass};
 
-use crate::events::{class_str, Event, EventError, EventKind, JsonlReader};
+use crate::events::{class_from_str, class_str, Event, EventError, EventKind, JsonlReader};
 use crate::json::Json;
 
 /// The summary schema this crate writes.
@@ -466,6 +467,247 @@ pub fn write_report_file(summary: &Summary, path: &Path) -> std::io::Result<()> 
     std::fs::write(path, summary.to_html())
 }
 
+/// Why a `summary.json` document could not be read back.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SummaryError {
+    /// The document was not a JSON object.
+    NotAnObject,
+    /// The document carried a key the schema does not define.
+    UnknownKey { key: String },
+    /// The schema requires this key but it was absent.
+    MissingKey { key: &'static str },
+    /// The key was present with a value of the wrong shape.
+    BadValue { key: &'static str, message: String },
+    /// The document declared a schema version other than this crate's.
+    SchemaVersion { found: u64 },
+    /// The document itself was not valid JSON.
+    BadJson { message: String },
+}
+
+impl fmt::Display for SummaryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SummaryError::NotAnObject => write!(f, "summary document must be a JSON object"),
+            SummaryError::UnknownKey { key } => {
+                write!(f, "summary document has unknown key `{key}`")
+            }
+            SummaryError::MissingKey { key } => {
+                write!(f, "summary document is missing `{key}`")
+            }
+            SummaryError::BadValue { key, message } => {
+                write!(f, "summary field `{key}`: {message}")
+            }
+            SummaryError::SchemaVersion { found } => write!(
+                f,
+                "summary schema version is {found}, expected {SUMMARY_SCHEMA_VERSION}"
+            ),
+            SummaryError::BadJson { message } => write!(f, "summary is not valid JSON: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for SummaryError {}
+
+/// Every key the summary schema defines, in the order
+/// [`Summary::to_json`] writes them.
+const SUMMARY_KEYS: [&str; 15] = [
+    "schema_version",
+    "scenario_id",
+    "seed",
+    "event_count",
+    "first_t_ms",
+    "last_t_ms",
+    "duration_ms",
+    "events_by_kind",
+    "decisions_by_class",
+    "drops_by_class",
+    "decisions_by_path",
+    "transitions_by_path",
+    "decisions_by_reason",
+    "drops_by_reason",
+    "transitions_by_reason",
+];
+
+impl Summary {
+    /// Builds a summary from the parsed JSON object a `summary.json`
+    /// holds. The object must carry exactly the keys [`Summary::to_json`]
+    /// writes; keys whose facts were absent are optional and every other
+    /// key is rejected, so what this crate writes round-trips and what it
+    /// does not produce is refused. Histogram order is kept as written.
+    pub fn from_json(value: &Json) -> Result<Summary, SummaryError> {
+        let Some(pairs) = value.as_object() else {
+            return Err(SummaryError::NotAnObject);
+        };
+        for (key, _) in pairs {
+            if !SUMMARY_KEYS.contains(&key.as_str()) {
+                return Err(SummaryError::UnknownKey { key: key.clone() });
+            }
+        }
+        let field = |key: &'static str| {
+            pairs
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v)
+                .ok_or(SummaryError::MissingKey { key })
+        };
+        let optional = |key: &'static str| -> Result<Option<&Json>, SummaryError> {
+            Ok(pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v))
+        };
+
+        let schema_version = uint_of(field("schema_version")?, "schema_version")?;
+        if schema_version != u64::from(SUMMARY_SCHEMA_VERSION) {
+            return Err(SummaryError::SchemaVersion {
+                found: schema_version,
+            });
+        }
+
+        let mut summary = Summary {
+            event_count: uint_of(field("event_count")?, "event_count")?,
+            ..Summary::default()
+        };
+        summary.scenario_id = opt_string_of(optional("scenario_id")?, "scenario_id")?;
+        summary.seed = opt_uint_of(optional("seed")?, "seed")?;
+        summary.first_t_ms = opt_uint_of(optional("first_t_ms")?, "first_t_ms")?;
+        summary.last_t_ms = opt_uint_of(optional("last_t_ms")?, "last_t_ms")?;
+        summary.duration_ms = opt_uint_of(optional("duration_ms")?, "duration_ms")?;
+        summary.events_by_kind = count_rows(
+            optional("events_by_kind")?,
+            "events_by_kind",
+            "kind",
+            |name| EventKind::parse(name).ok_or_else(|| format!("`{name}` is not a known kind")),
+        )?;
+        summary.decisions_by_class = count_rows(
+            optional("decisions_by_class")?,
+            "decisions_by_class",
+            "traffic_class",
+            |name| {
+                class_from_str(name).ok_or_else(|| format!("`{name}` is not a known traffic class"))
+            },
+        )?;
+        summary.drops_by_class = count_rows(
+            optional("drops_by_class")?,
+            "drops_by_class",
+            "traffic_class",
+            |name| {
+                class_from_str(name).ok_or_else(|| format!("`{name}` is not a known traffic class"))
+            },
+        )?;
+        summary.decisions_by_path = path_rows(optional("decisions_by_path")?, "decisions_by_path")?;
+        summary.transitions_by_path =
+            path_rows(optional("transitions_by_path")?, "transitions_by_path")?;
+        summary.decisions_by_reason =
+            reason_rows(optional("decisions_by_reason")?, "decisions_by_reason")?;
+        summary.drops_by_reason = reason_rows(optional("drops_by_reason")?, "drops_by_reason")?;
+        summary.transitions_by_reason =
+            reason_rows(optional("transitions_by_reason")?, "transitions_by_reason")?;
+        Ok(summary)
+    }
+}
+
+fn uint_of(value: &Json, key: &'static str) -> Result<u64, SummaryError> {
+    value.as_u64().ok_or_else(|| SummaryError::BadValue {
+        key,
+        message: "must be an unsigned integer".to_string(),
+    })
+}
+
+fn opt_uint_of(value: Option<&Json>, key: &'static str) -> Result<Option<u64>, SummaryError> {
+    match value {
+        None | Some(Json::Null) => Ok(None),
+        Some(v) => uint_of(v, key).map(Some),
+    }
+}
+
+fn opt_string_of(value: Option<&Json>, key: &'static str) -> Result<Option<String>, SummaryError> {
+    match value {
+        None | Some(Json::Null) => Ok(None),
+        Some(Json::Str(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(SummaryError::BadValue {
+            key,
+            message: "must be a string or null".to_string(),
+        }),
+    }
+}
+
+/// `{<row key>: <name>, count: n}` rows as `(value, count)` pairs. The
+/// row key must be the only other key beside `count`.
+fn count_rows<T>(
+    value: Option<&Json>,
+    key: &'static str,
+    row_key: &'static str,
+    parse_name: impl Fn(&str) -> Result<T, String>,
+) -> Result<Vec<(T, u64)>, SummaryError> {
+    let Some(rows) = value else {
+        return Ok(Vec::new());
+    };
+    let Some(rows) = rows.as_array() else {
+        return Err(SummaryError::BadValue {
+            key,
+            message: "must be an array".to_string(),
+        });
+    };
+    let mut parsed = Vec::with_capacity(rows.len());
+    for (index, row) in rows.iter().enumerate() {
+        let Some(pairs) = row.as_object() else {
+            return Err(SummaryError::BadValue {
+                key,
+                message: format!("row {index} must be an object"),
+            });
+        };
+        if pairs.len() != 2 {
+            return Err(SummaryError::BadValue {
+                key,
+                message: format!("row {index} must hold exactly `{row_key}` and `count`"),
+            });
+        }
+        let name = pairs.iter().find(|(k, _)| k == row_key);
+        let count = pairs.iter().find(|(k, _)| k == "count");
+        let (Some(name), Some(count)) = (name, count) else {
+            return Err(SummaryError::BadValue {
+                key,
+                message: format!("row {index} must hold exactly `{row_key}` and `count`"),
+            });
+        };
+        let Some(name) = name.1.as_str() else {
+            return Err(SummaryError::BadValue {
+                key,
+                message: format!("row {index} `{row_key}` must be a string"),
+            });
+        };
+        let value = parse_name(name).map_err(|message| SummaryError::BadValue {
+            key: row_key,
+            message,
+        })?;
+        let Some(count) = count.1.as_u64() else {
+            return Err(SummaryError::BadValue {
+                key,
+                message: format!("row {index} `count` must be an unsigned integer"),
+            });
+        };
+        parsed.push((value, count));
+    }
+    Ok(parsed)
+}
+
+/// Path rows: the name is the decimal path id.
+fn path_rows(value: Option<&Json>, key: &'static str) -> Result<Vec<(PathId, u64)>, SummaryError> {
+    count_rows(value, key, "path", |name| {
+        name.parse::<u64>()
+            .ok()
+            .and_then(|id| u16::try_from(id).ok())
+            .map(PathId)
+            .ok_or_else(|| format!("`{name}` is not a path id"))
+    })
+}
+
+/// Reason rows: the name is the reason string itself.
+fn reason_rows(
+    value: Option<&Json>,
+    key: &'static str,
+) -> Result<Vec<(String, u64)>, SummaryError> {
+    count_rows(value, key, "reason", |name| Ok(name.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -715,5 +957,126 @@ mod tests {
     fn summary_schema_version_is_one() {
         assert_eq!(SUMMARY_SCHEMA_VERSION, 1);
         assert_eq!(EVENT_SCHEMA_VERSION, 1);
+    }
+
+    #[test]
+    fn from_json_accepts_what_to_json_writes() {
+        let text = events_jsonl(&run_two_relays());
+        let summary = summarize_jsonl(&text).unwrap();
+        let parsed = Summary::from_json(&summary.to_json()).unwrap();
+        assert_eq!(parsed, summary);
+        // And the same document parsed back from its text form.
+        let value = crate::json::parse(&summary.to_json_string()).unwrap();
+        assert_eq!(Summary::from_json(&value).unwrap(), summary);
+    }
+
+    #[test]
+    fn from_json_accepts_the_empty_summary() {
+        let value = crate::json::parse(r#"{"schema_version":1,"event_count":0}"#).unwrap();
+        let summary = Summary::from_json(&value).unwrap();
+        assert_eq!(summary, Summary::default());
+        // Keys whose facts were absent stay absent after the round-trip.
+        assert_eq!(
+            summary.to_json_string(),
+            r#"{"schema_version":1,"event_count":0}"#
+        );
+    }
+
+    #[test]
+    fn from_json_rejects_documents_the_writer_never_emits() {
+        let ok = || summarize_jsonl(&events_jsonl(&run_two_relays())).unwrap();
+        let mutate = |change: &dyn Fn(&mut Vec<(String, Json)>)| -> Result<Summary, SummaryError> {
+            let mut json = ok().to_json();
+            if let Json::Object(pairs) = &mut json {
+                change(pairs);
+            }
+            Summary::from_json(&json)
+        };
+        assert_eq!(
+            mutate(&|pairs| pairs.push(("extra".to_string(), Json::Null))),
+            Err(SummaryError::UnknownKey {
+                key: "extra".to_string()
+            })
+        );
+        assert_eq!(
+            mutate(&|pairs| pairs.retain(|(k, _)| k != "event_count")),
+            Err(SummaryError::MissingKey { key: "event_count" })
+        );
+        assert_eq!(
+            mutate(&|pairs| {
+                let slot = pairs
+                    .iter_mut()
+                    .find(|(k, _)| k == "schema_version")
+                    .unwrap();
+                slot.1 = Json::number(2);
+            }),
+            Err(SummaryError::SchemaVersion { found: 2 })
+        );
+        assert!(mutate(&|pairs| {
+            let slot = pairs.iter_mut().find(|(k, _)| k == "event_count").unwrap();
+            slot.1 = Json::Str("many".to_string());
+        })
+        .unwrap_err()
+        .to_string()
+        .contains("event_count"));
+        // A histogram row with a key the schema does not define.
+        assert!(mutate(&|pairs| {
+            let slot = pairs
+                .iter_mut()
+                .find(|(k, _)| k == "decisions_by_class")
+                .unwrap();
+            slot.1 = Json::Array(vec![Json::object(vec![
+                ("traffic_class", "audio".into()),
+                ("count", Json::number(1)),
+                ("extra", Json::Null),
+            ])]);
+        })
+        .unwrap_err()
+        .to_string()
+        .contains("decisions_by_class"));
+        // An unknown kind in a kind row.
+        assert!(mutate(&|pairs| {
+            let slot = pairs
+                .iter_mut()
+                .find(|(k, _)| k == "events_by_kind")
+                .unwrap();
+            slot.1 = Json::Array(vec![Json::object(vec![
+                ("kind", "packet_dropped".to_string().into()),
+                ("count", Json::number(1)),
+            ])]);
+        })
+        .unwrap_err()
+        .to_string()
+        .contains("not a known kind"));
+        // A path row with a value that does not fit in a path id.
+        assert!(mutate(&|pairs| {
+            let slot = pairs
+                .iter_mut()
+                .find(|(k, _)| k == "decisions_by_path")
+                .unwrap();
+            slot.1 = Json::Array(vec![Json::object(vec![
+                ("path", "70000".to_string().into()),
+                ("count", Json::number(1)),
+            ])]);
+        })
+        .unwrap_err()
+        .to_string()
+        .contains("path id"));
+        assert_eq!(
+            Summary::from_json(&Json::Null),
+            Err(SummaryError::NotAnObject)
+        );
+    }
+
+    #[test]
+    fn summary_from_json_is_deterministic() {
+        let text = events_jsonl(&run_two_relays());
+        let summary = summarize_jsonl(&text).unwrap();
+        let a =
+            Summary::from_json(&crate::json::parse(&summary.to_json_string()).unwrap()).unwrap();
+        let b =
+            Summary::from_json(&crate::json::parse(&summary.to_json_string()).unwrap()).unwrap();
+        assert_eq!(a.to_json_string(), b.to_json_string());
+        assert_eq!(a.to_html(), b.to_html());
     }
 }
