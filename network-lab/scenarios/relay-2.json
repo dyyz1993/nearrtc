@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "scenario_id": "M02",
+  "description": "Direct healthy plus 2 Relay paths",
+  "seed": 4202,
+  "direct": {
+    "enabled": true,
+    "metrics": {
+      "state": "healthy",
+      "confidence": "high",
+      "rtt_p50_ms": 20,
+      "rtt_p95_ms": 40,
+      "jitter_p95_ms": 2,
+      "loss_ppm": 0,
+      "reorder_rate_ppm": 0,
+      "estimated_rate_bps": 35000000,
+      "send_queue_bytes": 0,
+      "last_ack_age_ms": 10,
+      "sample_ts_ms": 0
+    }
+  },
+  "relays": [
+    {
+      "id": 1,
+      "metrics": {
+        "state": "healthy",
+        "confidence": "medium",
+        "rtt_p50_ms": 80,
+        "rtt_p95_ms": 120,
+        "jitter_p95_ms": 9,
+        "loss_ppm": 1000,
+        "reorder_rate_ppm": 100,
+        "estimated_rate_bps": 8000000,
+        "send_queue_bytes": 2048,
+        "last_ack_age_ms": 25,
+        "sample_ts_ms": 100
+      }
+    },
+    {
+      "id": 2
+    }
+  ]
+}

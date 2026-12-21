@@ -1,13 +1,111 @@
 #![forbid(unsafe_code)]
 
+//! Network-lab support: scenario fixtures, run manifests and the JSONL
+//! event stream a lab run produces.
+//!
+//! - [`fixtures`]: load and validate `network-lab/scenarios/*.json`
+//!   into [`nearrtc_core`] path sets.
+//! - [`manifest`]: the per-run `manifest.json` build and config record.
+//! - [`events`]: the deterministic `events.jsonl` event stream, read and
+//!   written.
+//! - [`run`]: the pipeline from one fixture run to `manifest.json` and
+//!   `events.jsonl`, driven by the scheduler simulator.
+//! - [`report`]: the `summary.json` counts and static `report.html`,
+//!   built from `events.jsonl` alone.
+//! - [`json`]: the minimal strict JSON reader/writer they all share.
+
+pub mod events;
+pub mod fixtures;
+pub mod json;
+pub mod manifest;
+pub mod report;
+pub mod run;
+
+pub use events::{
+    class_from_str, class_str, direction_from_str, direction_str, Event, EventError, EventField,
+    EventKind, JsonlReader, JsonlWriter, EVENT_SCHEMA_VERSION,
+};
+pub use fixtures::{
+    load_relay_scenario, load_scenario_file, parse_scenario, relay_fixture_path,
+    scenario_from_json, scenarios_dir, FixtureError, Scenario, FIXTURE_SCHEMA_VERSION,
+};
+pub use json::{Json, JsonError};
+pub use manifest::{
+    commit_sha, for_scenario, now_utc_rfc3339, rustc_version, target_triple, RunManifest,
+    MANIFEST_SCHEMA_VERSION,
+};
+pub use report::{escape_html, summarize_events, summarize_jsonl, Summary, SUMMARY_SCHEMA_VERSION};
+pub use run::{
+    read_events_file, run_fixture, run_pipeline, run_pipeline_with, write_events,
+    write_events_file, write_manifest_file, FixtureRun, RunError, SESSION_ID,
+    SIM_DEFAULT_JITTER_MS, SIM_DEFAULT_LOSS_PPM, SIM_DEFAULT_RTT_P95_MS, SIM_DEFAULT_SEED,
+    SIM_DURATION_MS, SIM_TICK_MS,
+};
+
+#[cfg(test)]
+pub(crate) mod tests {
+    /// A fresh temp directory for one test; tests never touch sockets, so
+    /// the filesystem is the only shared resource they need.
+    pub fn temp_dir(tag: &str) -> std::path::PathBuf {
+        use core::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "nearrtc-netlab-{}-{}-{}",
+            tag,
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    /// Best-effort cleanup of a [`temp_dir`].
+    pub fn remove_dir(dir: &std::path::Path) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 pub struct NetworkProfile {
-    pub name: &'static str, pub rtt_ms: u32, pub jitter_ms: u32,
-    pub loss_percent: f32, pub rate_mbps: u32,
+    pub name: &'static str,
+    pub rtt_ms: u32,
+    pub jitter_ms: u32,
+    pub loss_percent: f32,
+    pub rate_mbps: u32,
 }
 pub const PROFILES: &[NetworkProfile] = &[
-    NetworkProfile { name: "N00-clean", rtt_ms: 20, jitter_ms: 0, loss_percent: 0.0, rate_mbps: 100 },
-    NetworkProfile { name: "N01-ordinary", rtt_ms: 50, jitter_ms: 10, loss_percent: 1.0, rate_mbps: 35 },
-    NetworkProfile { name: "N02-moderate", rtt_ms: 100, jitter_ms: 20, loss_percent: 5.0, rate_mbps: 35 },
-    NetworkProfile { name: "N03-severe", rtt_ms: 200, jitter_ms: 50, loss_percent: 15.0, rate_mbps: 8 },
-    NetworkProfile { name: "N04-extreme", rtt_ms: 400, jitter_ms: 100, loss_percent: 20.0, rate_mbps: 8 },
+    NetworkProfile {
+        name: "N00-clean",
+        rtt_ms: 20,
+        jitter_ms: 0,
+        loss_percent: 0.0,
+        rate_mbps: 100,
+    },
+    NetworkProfile {
+        name: "N01-ordinary",
+        rtt_ms: 50,
+        jitter_ms: 10,
+        loss_percent: 1.0,
+        rate_mbps: 35,
+    },
+    NetworkProfile {
+        name: "N02-moderate",
+        rtt_ms: 100,
+        jitter_ms: 20,
+        loss_percent: 5.0,
+        rate_mbps: 35,
+    },
+    NetworkProfile {
+        name: "N03-severe",
+        rtt_ms: 200,
+        jitter_ms: 50,
+        loss_percent: 15.0,
+        rate_mbps: 8,
+    },
+    NetworkProfile {
+        name: "N04-extreme",
+        rtt_ms: 400,
+        jitter_ms: 100,
+        loss_percent: 20.0,
+        rate_mbps: 8,
+    },
 ];

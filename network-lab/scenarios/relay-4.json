@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "scenario_id": "M03",
+  "description": "Direct healthy plus 4 Relay paths, mixed health",
+  "seed": 4203,
+  "direct": {
+    "enabled": true,
+    "metrics": {
+      "state": "healthy",
+      "confidence": "high",
+      "rtt_p50_ms": 20,
+      "rtt_p95_ms": 40,
+      "jitter_p95_ms": 2,
+      "loss_ppm": 0,
+      "reorder_rate_ppm": 0,
+      "estimated_rate_bps": 35000000,
+      "send_queue_bytes": 0,
+      "last_ack_age_ms": 10,
+      "sample_ts_ms": 0
+    }
+  },
+  "relays": [
+    {
+      "id": 1,
+      "metrics": {
+        "state": "healthy",
+        "confidence": "medium",
+        "rtt_p50_ms": 80,
+        "rtt_p95_ms": 110,
+        "jitter_p95_ms": 8,
+        "loss_ppm": 1000,
+        "reorder_rate_ppm": 100,
+        "estimated_rate_bps": 8000000,
+        "send_queue_bytes": 2048,
+        "last_ack_age_ms": 25,
+        "sample_ts_ms": 100
+      }
+    },
+    {
+      "id": 2,
+      "metrics": {
+        "state": "healthy",
+        "confidence": "medium",
+        "rtt_p50_ms": 90,
+        "rtt_p95_ms": 130,
+        "jitter_p95_ms": 12,
+        "loss_ppm": 2000,
+        "reorder_rate_ppm": 200,
+        "estimated_rate_bps": 8000000,
+        "send_queue_bytes": 4096,
+        "last_ack_age_ms": 30,
+        "sample_ts_ms": 100
+      }
+    },
+    {
+      "id": 3,
+      "metrics": {
+        "state": "degraded",
+        "confidence": "low",
+        "rtt_p50_ms": 180,
+        "rtt_p95_ms": 320,
+        "jitter_p95_ms": 45,
+        "loss_ppm": 30000,
+        "reorder_rate_ppm": 8000,
+        "estimated_rate_bps": 4000000,
+        "send_queue_bytes": 32768,
+        "last_ack_age_ms": 120,
+        "shared_bottleneck_group": 1,
+        "sample_ts_ms": 100
+      }
+    },
+    {
+      "id": 4
+    }
+  ]
+}
