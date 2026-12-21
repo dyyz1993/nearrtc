@@ -4,7 +4,7 @@
 
 NearRTC does not need a 3D algorithm or a 3D renderer to make transport decisions. The transport controller is a numerical model. A 2D dashboard, SVG chart or 3D scene can display its state, but the packet path only consumes numbers and deadlines.
 
-The production entry point is `nearrtc_scheduler::AdaptivePolicy::decide`. It is deterministic for identical inputs and does not wait for an expired video packet.
+The production entry point is `nearrtc_scheduler::AdaptivePolicy::decide`. `AdaptiveController::decide_at` adds fast downgrade and a recovery dwell window for slow upgrade. Both are deterministic for identical inputs and do not wait for an expired video packet.
 
 ## Inputs
 
@@ -87,6 +87,7 @@ This is the difference between preserving continuity and preserving every histor
 - an explicit bandwidth budget
 - deadline-aware scheduling
 - hysteresis for fast downgrade and slow recovery
+- a temporal recovery dwell window
 - tests against real packet traces
 
 A polished 3D dashboard without these measurements would be a visualization of assumptions. The Rust module and the network-lab report are the correctness layer. A later 3D view can consume their JSON metrics.

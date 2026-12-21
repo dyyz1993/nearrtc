@@ -227,6 +227,58 @@ pub struct PolicyDecision {
 
 pub struct AdaptivePolicy;
 
+#[derive(Clone, Copy, Debug)]
+pub struct AdaptiveController {
+    current_tier: Option<QualityTier>,
+    last_transition_ms: u64,
+    recovery_hold_ms: u64,
+}
+
+impl AdaptiveController {
+    pub const fn new(recovery_hold_ms: u64) -> Self {
+        Self { current_tier: None, last_transition_ms: 0, recovery_hold_ms }
+    }
+
+    pub const fn current_tier(self) -> Option<QualityTier> { self.current_tier }
+
+    /// Fast downgrade is immediate. An upgrade is accepted only after the
+    /// recovery dwell time, preventing oscillation when a link is recovering.
+    pub fn decide_at(&mut self, now_ms: u64, input: &PolicyInput) -> PolicyDecision {
+        let candidate = AdaptivePolicy::decide(input);
+        let Some(current) = self.current_tier else {
+            self.current_tier = Some(candidate.tier);
+            self.last_transition_ms = now_ms;
+            return candidate;
+        };
+        let current_rank = tier_rank(current);
+        let candidate_rank = tier_rank(candidate.tier);
+        if candidate_rank > current_rank {
+            self.current_tier = Some(candidate.tier);
+            self.last_transition_ms = now_ms;
+            return candidate;
+        }
+        if candidate_rank < current_rank && now_ms.saturating_sub(self.last_transition_ms) < self.recovery_hold_ms {
+            let mut held_input = *input;
+            held_input.user_quality = UserQuality::Prefer(current);
+            return AdaptivePolicy::decide(&held_input);
+        }
+        if candidate_rank < current_rank {
+            self.current_tier = Some(candidate.tier);
+            self.last_transition_ms = now_ms;
+        }
+        candidate
+    }
+}
+
+fn tier_rank(tier: QualityTier) -> u8 {
+    match tier {
+        QualityTier::Original => 0,
+        QualityTier::K2 => 1,
+        QualityTier::P1080 => 2,
+        QualityTier::P720 => 3,
+    }
+}
+
 impl AdaptivePolicy {
     pub fn decide(input: &PolicyInput) -> PolicyDecision {
         let loss_upper = input
@@ -463,6 +515,39 @@ mod tests {
         let low = binomial_tail(40, 20, 0.10);
         let high = binomial_tail(40, 20, 0.20);
         assert!(high > low);
+    }
+
+    #[test]
+    fn controller_downgrades_fast_and_recovers_slowly() {
+        let mut controller = AdaptiveController::new(1_500);
+        let constrained = PolicyInput {
+            environment: NetworkEnvironment::RelayCellular,
+            user_quality: UserQuality::Auto,
+            measured_capacity_bps: 20_000_000,
+            user_budget_bps: 10_000_000,
+            loss_fraction: 0.20,
+            loss_observation: LossObservation { lost_packets: 2_000, total_packets: 10_000 },
+            rtt_ms: 200, jitter_ms: 60, burstiness: 0.60,
+            provider: ProviderEvidence::VariableProbe,
+            multipath_requested: false, independent_paths: 1,
+        };
+        let first = controller.decide_at(0, &constrained);
+        assert_eq!(first.tier, QualityTier::P720);
+        let recovered = PolicyInput {
+            environment: NetworkEnvironment::Lan,
+            user_quality: UserQuality::Auto,
+            measured_capacity_bps: 250_000_000,
+            user_budget_bps: 100_000_000,
+            loss_fraction: 0.0,
+            loss_observation: LossObservation { lost_packets: 0, total_packets: 10_000 },
+            rtt_ms: 20, jitter_ms: 2, burstiness: 0.0,
+            provider: ProviderEvidence::StableProbe,
+            multipath_requested: false, independent_paths: 1,
+        };
+        let held = controller.decide_at(500, &recovered);
+        assert_eq!(held.tier, QualityTier::P720);
+        let upgraded = controller.decide_at(2_000, &recovered);
+        assert_eq!(upgraded.tier, QualityTier::Original);
     }
 
 }
