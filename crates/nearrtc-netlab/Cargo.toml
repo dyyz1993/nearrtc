@@ -6,3 +6,4 @@ license.workspace = true
 
 [dependencies]
 nearrtc-core = { path = "../nearrtc-core" }
+nearrtc-scheduler = { path = "../nearrtc-scheduler" }

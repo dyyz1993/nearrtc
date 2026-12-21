@@ -11,6 +11,7 @@ name = "nearrtc-netlab"
 version = "0.1.0"
 dependencies = [
  "nearrtc-core",
+ "nearrtc-scheduler",
 ]
 
 [[package]]
