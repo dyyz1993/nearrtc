@@ -6,17 +6,24 @@
 //! - [`fixtures`]: load and validate `network-lab/scenarios/*.json`
 //!   into [`nearrtc_core`] path sets.
 //! - [`manifest`]: the per-run `manifest.json` build and config record.
-//! - [`events`]: the deterministic `events.jsonl` event stream.
+//! - [`events`]: the deterministic `events.jsonl` event stream, read and
+//!   written.
+//! - [`run`]: the pipeline from one fixture run to `manifest.json` and
+//!   `events.jsonl`, driven by the scheduler simulator.
+//! - [`report`]: the `summary.json` counts and static `report.html`,
+//!   built from `events.jsonl` alone.
 //! - [`json`]: the minimal strict JSON reader/writer they all share.
 
 pub mod events;
 pub mod fixtures;
 pub mod json;
 pub mod manifest;
+pub mod report;
+pub mod run;
 
 pub use events::{
     class_from_str, class_str, direction_from_str, direction_str, Event, EventError, EventField,
-    EventKind, JsonlWriter, EVENT_SCHEMA_VERSION,
+    EventKind, JsonlReader, JsonlWriter, EVENT_SCHEMA_VERSION,
 };
 pub use fixtures::{
     load_relay_scenario, load_scenario_file, parse_scenario, relay_fixture_path,
@@ -27,6 +34,36 @@ pub use manifest::{
     commit_sha, for_scenario, now_utc_rfc3339, rustc_version, target_triple, RunManifest,
     MANIFEST_SCHEMA_VERSION,
 };
+pub use report::{escape_html, summarize_events, summarize_jsonl, Summary, SUMMARY_SCHEMA_VERSION};
+pub use run::{
+    read_events_file, run_fixture, run_pipeline, run_pipeline_with, write_events,
+    write_events_file, write_manifest_file, FixtureRun, RunError, SESSION_ID,
+    SIM_DEFAULT_JITTER_MS, SIM_DEFAULT_LOSS_PPM, SIM_DEFAULT_RTT_P95_MS, SIM_DEFAULT_SEED,
+    SIM_DURATION_MS, SIM_TICK_MS,
+};
+
+#[cfg(test)]
+pub(crate) mod tests {
+    /// A fresh temp directory for one test; tests never touch sockets, so
+    /// the filesystem is the only shared resource they need.
+    pub fn temp_dir(tag: &str) -> std::path::PathBuf {
+        use core::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "nearrtc-netlab-{}-{}-{}",
+            tag,
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    /// Best-effort cleanup of a [`temp_dir`].
+    pub fn remove_dir(dir: &std::path::Path) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
 
 pub struct NetworkProfile {
     pub name: &'static str,
