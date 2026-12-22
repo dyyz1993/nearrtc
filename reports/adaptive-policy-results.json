@@ -1,0 +1,384 @@
+{
+  "schema": "nearrtc.adaptive-policy.v1",
+  "generated_at": "2026-12-21T05:43:09.807533+00:00",
+  "execution": {
+    "mode": "user_space_udp_impairment_proxy",
+    "physical_wifi_or_cellular": false,
+    "kernel_netem": false,
+    "host": "7f52fd64f583",
+    "note": "This run exercises real UDP sockets and deterministic delay, jitter, loss, burst, optional capacity, reordering and outage injection in user space. It is not a measurement of a physical WiFi, LAN, P2P radio or cellular carrier."
+  },
+  "test_targets": {
+    "rtt_ms": 200,
+    "loss_pct": 20,
+    "fps_floor": 30,
+    "zero_wait": true
+  },
+  "math": {
+    "loss_bound": "95% Wilson upper confidence bound",
+    "smoothing": "EWMA is implemented in nearrtc-scheduler and should be applied to live samples",
+    "fec": "loss-bound piecewise controller plus burstiness and relay penalties",
+    "frame_model": "binomial tail over 20 source packets plus repair packets",
+    "adaptation": "deadline-first, fast down, slow up, drop expired frames",
+    "three_d_required": false
+  },
+  "scenarios": [
+    {
+      "scenario": {
+        "id": "WIFI-HOME",
+        "label": "WiFi / 家庭带宽",
+        "env": "home_wifi",
+        "capacity_mbps": 80,
+        "budget_mbps": 35,
+        "rtt_ms": 200,
+        "jitter_ms": 20,
+        "loss_pct": 20,
+        "burst": 0.2,
+        "quality": "auto",
+        "seed": 1001,
+        "packets": 1000
+      },
+      "policy": {
+        "tier": "2k",
+        "tier_label": "2K",
+        "fps": 30,
+        "effective_capacity_mbps": 35,
+        "video_bitrate_mbps": 11,
+        "total_bitrate_mbps": 29.337,
+        "fec_redundancy_pct": 154.0,
+        "estimated_frame_failure_pct": 3e-06,
+        "estimated_residual_packet_loss_pct": 11.6309,
+        "input_latency_ms": 151,
+        "freeze_risk": "low",
+        "zero_wait": true,
+        "queue_policy": "keep_latest_frame",
+        "reason": "resolution_preserved_fps_reduced_to_floor",
+        "score": 91.6
+      },
+      "measurement": {
+        "sent": 1000,
+        "received": 769,
+        "dropped": 231,
+        "measured_loss_pct": 23.1,
+        "one_way_p50_ms": 100.605529,
+        "one_way_p95_ms": 116.512476,
+        "estimated_rtt_p50_ms": 201.211058,
+        "measured_jitter_ms": 9.889378929782808,
+        "duration_ms": 1843.6845240003095
+      },
+      "checks": {
+        "rtt_target_200ms": true,
+        "loss_target_20pct": true,
+        "fps_floor_30": true,
+        "budget_not_exceeded": true,
+        "zero_wait": true
+      }
+    },
+    {
+      "scenario": {
+        "id": "WIFI-HOTSPOT",
+        "label": "WiFi / 手机热点",
+        "env": "hotspot_wifi",
+        "capacity_mbps": 25,
+        "budget_mbps": 15,
+        "rtt_ms": 200,
+        "jitter_ms": 45,
+        "loss_pct": 20,
+        "burst": 0.35,
+        "quality": "auto",
+        "seed": 1002,
+        "packets": 1000
+      },
+      "policy": {
+        "tier": "720p",
+        "tier_label": "720p",
+        "fps": 60,
+        "effective_capacity_mbps": 15,
+        "video_bitrate_mbps": 5,
+        "total_bitrate_mbps": 13.689,
+        "fec_redundancy_pct": 160.75,
+        "estimated_frame_failure_pct": 3.1e-05,
+        "estimated_residual_packet_loss_pct": 13.2657,
+        "input_latency_ms": 159,
+        "freeze_risk": "low",
+        "zero_wait": true,
+        "queue_policy": "keep_latest_frame",
+        "reason": "high_loss_fec_priority",
+        "score": 76.3
+      },
+      "measurement": {
+        "sent": 1000,
+        "received": 822,
+        "dropped": 178,
+        "measured_loss_pct": 17.8,
+        "one_way_p50_ms": 100.25920550000001,
+        "one_way_p95_ms": 136.520056,
+        "estimated_rtt_p50_ms": 200.51841100000001,
+        "measured_jitter_ms": 22.644882654138883,
+        "duration_ms": 1859.9603460002072
+      },
+      "checks": {
+        "rtt_target_200ms": true,
+        "loss_target_20pct": true,
+        "fps_floor_30": true,
+        "budget_not_exceeded": true,
+        "zero_wait": true
+      }
+    },
+    {
+      "scenario": {
+        "id": "LAN",
+        "label": "局域网 / 真实同网段",
+        "env": "lan",
+        "capacity_mbps": 250,
+        "budget_mbps": 100,
+        "rtt_ms": 200,
+        "jitter_ms": 8,
+        "loss_pct": 20,
+        "burst": 0.1,
+        "quality": "original",
+        "seed": 1003,
+        "packets": 1000
+      },
+      "policy": {
+        "tier": "original",
+        "tier_label": "4K / 原画",
+        "fps": 30,
+        "effective_capacity_mbps": 100,
+        "video_bitrate_mbps": 24,
+        "total_bitrate_mbps": 62.874,
+        "fec_redundancy_pct": 149.5,
+        "estimated_frame_failure_pct": 0.0,
+        "estimated_residual_packet_loss_pct": 10.5044,
+        "input_latency_ms": 146,
+        "freeze_risk": "low",
+        "zero_wait": true,
+        "queue_policy": "keep_latest_frame",
+        "reason": "resolution_preserved_fps_reduced_to_floor",
+        "score": 97.1
+      },
+      "measurement": {
+        "sent": 1000,
+        "received": 788,
+        "dropped": 212,
+        "measured_loss_pct": 21.2,
+        "one_way_p50_ms": 100.6696,
+        "one_way_p95_ms": 107.670172,
+        "estimated_rtt_p50_ms": 201.3392,
+        "measured_jitter_ms": 4.073245202281174,
+        "duration_ms": 1830.5212690002008
+      },
+      "checks": {
+        "rtt_target_200ms": true,
+        "loss_target_20pct": true,
+        "fps_floor_30": true,
+        "budget_not_exceeded": true,
+        "zero_wait": true
+      }
+    },
+    {
+      "scenario": {
+        "id": "OVERLAY-LAN",
+        "label": "局域网 / Overlay 组网",
+        "env": "overlay_lan",
+        "capacity_mbps": 50,
+        "budget_mbps": 35,
+        "rtt_ms": 200,
+        "jitter_ms": 30,
+        "loss_pct": 20,
+        "burst": 0.3,
+        "quality": "2k",
+        "seed": 1004,
+        "packets": 1000
+      },
+      "policy": {
+        "tier": "2k",
+        "tier_label": "2K",
+        "fps": 30,
+        "effective_capacity_mbps": 34.0,
+        "video_bitrate_mbps": 11,
+        "total_bitrate_mbps": 29.857,
+        "fec_redundancy_pct": 158.5,
+        "estimated_frame_failure_pct": 1.9e-05,
+        "estimated_residual_packet_loss_pct": 12.7278,
+        "input_latency_ms": 156,
+        "freeze_risk": "low",
+        "zero_wait": true,
+        "queue_policy": "keep_latest_frame",
+        "reason": "resolution_preserved_fps_reduced_to_floor",
+        "score": 91.0
+      },
+      "measurement": {
+        "sent": 1000,
+        "received": 790,
+        "dropped": 210,
+        "measured_loss_pct": 21.0,
+        "one_way_p50_ms": 99.882795,
+        "one_way_p95_ms": 125.275641,
+        "estimated_rtt_p50_ms": 199.76559,
+        "measured_jitter_ms": 15.316079114033979,
+        "duration_ms": 1849.6231330000228
+      },
+      "checks": {
+        "rtt_target_200ms": true,
+        "loss_target_20pct": true,
+        "fps_floor_30": true,
+        "budget_not_exceeded": true,
+        "zero_wait": true
+      }
+    },
+    {
+      "scenario": {
+        "id": "P2P-WIFI",
+        "label": "P2P / WiFi 直连",
+        "env": "p2p_wifi",
+        "capacity_mbps": 100,
+        "budget_mbps": 60,
+        "rtt_ms": 200,
+        "jitter_ms": 25,
+        "loss_pct": 20,
+        "burst": 0.22,
+        "quality": "2k",
+        "seed": 1005,
+        "packets": 1000
+      },
+      "policy": {
+        "tier": "2k",
+        "tier_label": "2K",
+        "fps": 60,
+        "effective_capacity_mbps": 60,
+        "video_bitrate_mbps": 18,
+        "total_bitrate_mbps": 48.176,
+        "fec_redundancy_pct": 154.9,
+        "estimated_frame_failure_pct": 5e-06,
+        "estimated_residual_packet_loss_pct": 11.8526,
+        "input_latency_ms": 150,
+        "freeze_risk": "low",
+        "zero_wait": true,
+        "queue_policy": "keep_latest_frame",
+        "reason": "high_loss_fec_priority",
+        "score": 91.6
+      },
+      "measurement": {
+        "sent": 1000,
+        "received": 791,
+        "dropped": 209,
+        "measured_loss_pct": 20.9,
+        "one_way_p50_ms": 100.10333,
+        "one_way_p95_ms": 122.173781,
+        "estimated_rtt_p50_ms": 200.20666,
+        "measured_jitter_ms": 12.63118708931588,
+        "duration_ms": 1830.5197969998517
+      },
+      "checks": {
+        "rtt_target_200ms": true,
+        "loss_target_20pct": true,
+        "fps_floor_30": true,
+        "budget_not_exceeded": true,
+        "zero_wait": true
+      }
+    },
+    {
+      "scenario": {
+        "id": "RELAY-WIFI",
+        "label": "中继 / WiFi 出口",
+        "env": "relay_wifi",
+        "capacity_mbps": 35,
+        "budget_mbps": 25,
+        "rtt_ms": 200,
+        "jitter_ms": 45,
+        "loss_pct": 20,
+        "burst": 0.4,
+        "quality": "auto",
+        "seed": 1006,
+        "packets": 1000
+      },
+      "policy": {
+        "tier": "1080p",
+        "tier_label": "1080p",
+        "fps": 30,
+        "effective_capacity_mbps": 18.879,
+        "video_bitrate_mbps": 6,
+        "total_bitrate_mbps": 17.325,
+        "fec_redundancy_pct": 175.0,
+        "estimated_frame_failure_pct": 2.4e-05,
+        "estimated_residual_packet_loss_pct": 13.3309,
+        "input_latency_ms": 162,
+        "freeze_risk": "low",
+        "zero_wait": true,
+        "queue_policy": "drop_expired_frames",
+        "reason": "resolution_preserved_fps_reduced_to_floor",
+        "score": 84.7
+      },
+      "measurement": {
+        "sent": 1000,
+        "received": 816,
+        "dropped": 184,
+        "measured_loss_pct": 18.4,
+        "one_way_p50_ms": 100.5453785,
+        "one_way_p95_ms": 138.469546,
+        "estimated_rtt_p50_ms": 201.090757,
+        "measured_jitter_ms": 22.939272732286387,
+        "duration_ms": 1836.0599120001098
+      },
+      "checks": {
+        "rtt_target_200ms": true,
+        "loss_target_20pct": true,
+        "fps_floor_30": true,
+        "budget_not_exceeded": true,
+        "zero_wait": true
+      }
+    },
+    {
+      "scenario": {
+        "id": "RELAY-CELL",
+        "label": "中继 / 蜂窝出口",
+        "env": "relay_cellular",
+        "capacity_mbps": 35,
+        "budget_mbps": 15,
+        "rtt_ms": 200,
+        "jitter_ms": 70,
+        "loss_pct": 20,
+        "burst": 0.6,
+        "quality": "auto",
+        "seed": 1007,
+        "packets": 1000
+      },
+      "policy": {
+        "tier": "720p",
+        "tier_label": "720p",
+        "fps": 30,
+        "effective_capacity_mbps": 13.671,
+        "video_bitrate_mbps": 3,
+        "total_bitrate_mbps": 8.946,
+        "fec_redundancy_pct": 184.0,
+        "estimated_frame_failure_pct": 0.000677,
+        "estimated_residual_packet_loss_pct": 15.342,
+        "input_latency_ms": 174,
+        "freeze_risk": "low",
+        "zero_wait": true,
+        "queue_policy": "keep_latest_frame",
+        "reason": "resolution_preserved_fps_reduced_to_floor",
+        "score": 74.6
+      },
+      "measurement": {
+        "sent": 1000,
+        "received": 770,
+        "dropped": 230,
+        "measured_loss_pct": 23.0,
+        "one_way_p50_ms": 99.57024999999999,
+        "one_way_p95_ms": 163.402421,
+        "estimated_rtt_p50_ms": 199.14049999999997,
+        "measured_jitter_ms": 36.66572110603407,
+        "duration_ms": 1841.19917299995
+      },
+      "checks": {
+        "rtt_target_200ms": true,
+        "loss_target_20pct": true,
+        "fps_floor_30": true,
+        "budget_not_exceeded": true,
+        "zero_wait": true
+      }
+    }
+  ]
+}

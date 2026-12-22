@@ -328,6 +328,13 @@ impl Matrix {
             let path = fixtures_dir.join(name);
             let text = std::fs::read_to_string(&path)
                 .map_err(|e| MatrixError::Io(format!("{}: {e}", path.display())))?;
+            // Non-fixture JSON in the same directory (profiles, adaptive
+            // campaign files with floats) is skipped. A file that names
+            // `scenario_id` is a fixture and must parse under the strict
+            // integer-only reader.
+            if !text.contains("\"scenario_id\"") {
+                continue;
+            }
             let value = crate::json::parse(&text).map_err(MatrixError::Json)?;
             let declared = value
                 .as_object()
@@ -1108,6 +1115,32 @@ mod tests {
         for scenario in &matrix.scenarios {
             assert_ne!(scenario.fixture, "profiles.json");
         }
+    }
+
+    #[test]
+    fn non_fixture_json_with_floats_does_not_break_matrix_load() {
+        let matrix = load_checked_in();
+        assert_eq!(matrix.scenarios.len(), 10);
+        let dir = crate::tests::temp_dir("matrix-non-fixture");
+        std::fs::write(
+            dir.join("profiles.json"),
+            r#"{"profiles":[{"id":"N00","rtt_ms":20,"jitter_ms":0,"loss_pct":0,"rate_mbps":100}],
+               "relay_scenarios":[{"id":"M01","relays":1}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("relay-1.json"),
+            r#"{"schema_version":1,"scenario_id":"M01","relays":[{"id":1}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("adaptive-campaign.json"),
+            r#"{"burst":0.05,"scenarios":[{"id":"WIFI-HOME"}]}"#,
+        )
+        .unwrap();
+        let loaded = Matrix::load(&dir, &dir.join("profiles.json")).unwrap();
+        assert_eq!(loaded.scenarios.len(), 1);
+        crate::tests::remove_dir(&dir);
     }
 
     #[test]
