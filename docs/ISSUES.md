@@ -14,23 +14,29 @@ Suggested labels: p0, p1, architecture, network-lab, multipath, interop, rattle,
 6. [x] Path health state machine.
 7. [x] Direct-first policy with hysteresis.
 8. [x] 1/2/4/10 Relay topology fixtures.
-9. [~] Active/standby baseline.
-   The Direct-first policy is the baseline; no side-by-side comparison yet.
-10. [ ] Striping experiment.
-11. [ ] Selective replication experiment.
+9. [x] Active/standby baseline.
+   Implemented as a scheduler mode and benchmarked across the full matrix.
+10. [x] Striping experiment.
+    Capacity-weighted distribution across usable paths, benchmarked.
+11. [x] Selective replication experiment.
+    Realtime classes replicated on two paths, bulk on one, benchmarked.
 12. [x] Shared-bottleneck test.
     Group capacity is the max of its members, never the sum.
 
 ## P1 — Interoperability and measurement
-13. [ ] Select/document WebRTC stack and gateway boundary.
-14. [ ] Chromium WebRTC smoke test.
+13. [~] Select/document WebRTC stack and gateway boundary.
+    The browser leg is standard WebRTC, proven with headless Chromium; the overlay boundary is documented in `web-rtc/README.md`. No gateway stack is selected yet.
+14. [x] Chromium WebRTC smoke test.
+    `web-rtc/smoke.sh` runs in CI and asserts ICE, DTLS, SCTP and DataChannel.
 15. [ ] Relay fallback interoperability scenario.
 16. [~] tc netem profiles N00–N07.
-    Profiles and scripts exist; measured RTT is not verified on a netem host.
-17. [ ] Packet trace replay.
-18. [~] Metrics aggregation and HTML report.
-    `summary.json` and a tables-only `report.html` come from one event stream; the benchmark report is not done.
-19. [ ] Repeated-run comparison and confidence intervals.
+    Profiles and scripts exist, and the same profiles drive user-space impairment; measured RTT is not verified on a netem host.
+17. [x] Packet trace replay.
+    `neartc-replay` validates and replays a recorded `events.jsonl`.
+18. [x] Metrics aggregation and HTML report.
+    `summary.json`, `report.html`, and the 240-cell `bench.json` / `bench.html`.
+19. [x] Repeated-run comparison and confidence intervals.
+    Median, P50, P95 and confidence intervals across repeated runs.
 20. [ ] Screen-scroll/variable-bitrate workload.
 
 ## P1 — Rattle
