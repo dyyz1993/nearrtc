@@ -18,9 +18,11 @@ selection, striping and replication run outside the browser. A browser
 page cannot be taught that overlay protocol, and this repository does not
 claim transparent browser multipath.
 
-Cross-host negotiation between two machines is still open. Two processes
-on one host prove signaling and ICE across process boundaries; they do
-not prove NAT traversal between hosts.
+`web-rtc/cross-host.sh` runs the same negotiation from two network
+namespaces on one machine. Each peer has its own stack, and the selected
+candidates are host addresses on the veth pair (`10.79.0.1` and
+`10.79.0.2`). Two physical machines and NAT traversal between hosts are
+still open.
 
 ## Why no gateway
 

@@ -19,8 +19,10 @@
     ok: false,
     reason: null,
     ice: 'new',
+    gathering: 'new',
     dataChannel: 'new',
     candidateType: null,
+    localCandidates: [],
     rttMs: null,
   };
   window.__NEARTC_CROSS__ = result;
@@ -45,9 +47,13 @@
   const pc = new RTCPeerConnection();
   const pending = [];
   pc.onicecandidate = (ev) => {
-    if (ev.candidate) post('/candidate/' + role, ev.candidate.toJSON()).catch((e) => log(String(e)));
+    if (ev.candidate) {
+      result.localCandidates.push(ev.candidate.candidate || String(ev.candidate));
+      post('/candidate/' + role, ev.candidate.toJSON()).catch((e) => log(String(e)));
+    }
   };
   pc.oniceconnectionstatechange = () => { result.ice = pc.iceConnectionState; };
+  pc.onicegatheringstatechange = () => { result.gathering = pc.iceGatheringState; };
   async function addRemoteCandidate(candidate) {
     if (pc.remoteDescription) await pc.addIceCandidate(candidate);
     else pending.push(candidate);
@@ -121,6 +127,8 @@
     stats.forEach((s) => {
       if (s.type === 'local-candidate' && s.candidateType) result.candidateType = s.candidateType;
     });
+    result.ice = pc.iceConnectionState;
+    result.gathering = pc.iceGatheringState;
     result.ok = result.ice === 'connected' || result.ice === 'completed' || result.dataChannel === 'open';
     if (role === 'offer') result.ok = result.ok && result.rttMs !== null;
     result.done = true;
