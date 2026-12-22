@@ -1,0 +1,41 @@
+name: turn-relay
+on:
+  push:
+    paths:
+      - 'web-rtc/**'
+      - 'network-lab/turn/**'
+      - '.github/workflows/turn-relay.yml'
+  pull_request:
+    paths:
+      - 'web-rtc/**'
+      - 'network-lab/turn/**'
+      - '.github/workflows/turn-relay.yml'
+  workflow_dispatch:
+
+jobs:
+  relay-fallback:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Google Chrome
+        run: |
+          wget -qO- https://dl.google.com/linux/linux_signing_key.pub | sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/google-chrome.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" | sudo tee /etc/apt/sources.list.d/google-chrome.list
+          sudo apt-get update
+          sudo apt-get install -y google-chrome-stable coturn
+          # The Debian package starts a system coturn on 3478; the lab
+          # owns that port with its own config and credentials.
+          sudo systemctl stop coturn.service || true
+          sudo systemctl disable coturn.service || true
+      - name: Relay fallback through local coturn
+        run: bash network-lab/turn/relay-fallback.sh
+      - name: Upload relay result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: turn-relay-result
+          path: network-lab/turn/run/
+          if-no-files-found: warn

@@ -20,7 +20,8 @@ A proprietary multipath overlay is not automatically browser WebRTC. Document wh
 - `docs/`: architecture, protocol, network matrix, acceptance
 - `crates/`: Rust workspace
 - `rattle/`: isolated verification track
-- `network-lab/`: reproducible Linux impairment scenarios
+- `network-lab/`: reproducible Linux impairment scenarios and the local TURN relay lab
+- `web-rtc/`: Chromium WebRTC interoperability probe
 - `.github/workflows/`: CI
 
 ## Quick start

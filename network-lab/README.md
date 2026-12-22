@@ -76,6 +76,7 @@ running it, e.g. `lab.sh --print apply N07`.
 | `netns-down.sh` | idempotent teardown (safe on a half-up lab) |
 | `lab.sh` | wrapper for all of the above; `--print` dry run |
 | `lib.sh` | shared guards, naming, the N00-N07 table |
+| `../turn/relay-fallback.sh` | local coturn, relay-only Chromium ICE, measured userspace impairment |
 
 ## RTT convention
 
