@@ -122,7 +122,10 @@ pub struct LossObservation {
 
 impl LossObservation {
     pub const fn empty() -> Self {
-        Self { lost_packets: 0, total_packets: 0 }
+        Self {
+            lost_packets: 0,
+            total_packets: 0,
+        }
     }
 
     pub fn observed_fraction(self) -> Option<f64> {
@@ -141,9 +144,7 @@ impl LossObservation {
         let z2 = z * z;
         let denom = 1.0 + z2 / n;
         let center = (p + z2 / (2.0 * n)) / denom;
-        let margin = z
-            * ((p * (1.0 - p) / n) + z2 / (4.0 * n * n)).sqrt()
-            / denom;
+        let margin = z * ((p * (1.0 - p) / n) + z2 / (4.0 * n * n)).sqrt() / denom;
         Some((center + margin).clamp(0.0, 1.0))
     }
 }
@@ -156,7 +157,10 @@ pub struct Ewma {
 
 impl Ewma {
     pub fn new(alpha: f64) -> Self {
-        Self { alpha: alpha.clamp(0.001, 1.0), value: None }
+        Self {
+            alpha: alpha.clamp(0.001, 1.0),
+            value: None,
+        }
     }
 
     pub fn update(&mut self, sample: f64) -> f64 {
@@ -169,7 +173,9 @@ impl Ewma {
         value
     }
 
-    pub const fn value(self) -> Option<f64> { self.value }
+    pub const fn value(self) -> Option<f64> {
+        self.value
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -236,10 +242,16 @@ pub struct AdaptiveController {
 
 impl AdaptiveController {
     pub const fn new(recovery_hold_ms: u64) -> Self {
-        Self { current_tier: None, last_transition_ms: 0, recovery_hold_ms }
+        Self {
+            current_tier: None,
+            last_transition_ms: 0,
+            recovery_hold_ms,
+        }
     }
 
-    pub const fn current_tier(self) -> Option<QualityTier> { self.current_tier }
+    pub const fn current_tier(self) -> Option<QualityTier> {
+        self.current_tier
+    }
 
     /// Fast downgrade is immediate. An upgrade is accepted only after the
     /// recovery dwell time, preventing oscillation when a link is recovering.
@@ -257,7 +269,9 @@ impl AdaptiveController {
             self.last_transition_ms = now_ms;
             return candidate;
         }
-        if candidate_rank < current_rank && now_ms.saturating_sub(self.last_transition_ms) < self.recovery_hold_ms {
+        if candidate_rank < current_rank
+            && now_ms.saturating_sub(self.last_transition_ms) < self.recovery_hold_ms
+        {
             let mut held_input = *input;
             held_input.user_quality = UserQuality::Prefer(current);
             return AdaptivePolicy::decide(&held_input);
@@ -298,16 +312,20 @@ impl AdaptivePolicy {
         };
         let path_loss = (loss_upper.powi(path_count as i32)
             * (1.0 + input.burstiness.clamp(0.0, 1.0) * 1.4)
-            * if input.provider == ProviderEvidence::VariableProbe { 1.12 } else { 1.0 })
-            .clamp(0.0, 0.95);
+            * if input.provider == ProviderEvidence::VariableProbe {
+                1.12
+            } else {
+                1.0
+            })
+        .clamp(0.0, 0.95);
         let mut fec = fec_redundancy(input, loss_upper);
         if path_count >= 2 {
             fec *= 0.88;
         }
         let effective_capacity = ((input.measured_capacity_bps as f64
             * input.environment.safe_utilization())
-            .min(input.user_budget_bps as f64)
-            .max(100_000.0)) as u64;
+        .min(input.user_budget_bps as f64)
+        .max(100_000.0)) as u64;
 
         let candidates = candidates(input.user_quality);
         let mut selected = None;
@@ -330,19 +348,23 @@ impl AdaptivePolicy {
         let repair_count = (20.0 * fec).ceil() as u32;
         let frame_failure = binomial_tail(frame_count, repair_count, path_loss)
             * (1.0 + input.burstiness.clamp(0.0, 1.0) * 0.8);
-        let residual_packet_loss = (path_loss
-            * (1.0 - (fec / (1.0 + fec)).min(0.92) * 0.90))
-            .clamp(0.0, 1.0);
+        let residual_packet_loss =
+            (path_loss * (1.0 - (fec / (1.0 + fec)).min(0.92) * 0.90)).clamp(0.0, 1.0);
         let input_latency = (35.0
             + f64::from(input.rtt_ms) / 2.0
             + f64::from(input.jitter_ms) * 0.45
             + if fps == 30 { 7.0 } else { 4.0 }) as u32;
         let headroom = effective_capacity.saturating_sub(total_bitrate);
-        let freeze_risk = if !fits_budget || headroom < effective_capacity / 25 || frame_failure > 0.03 {
-            if frame_failure > 0.08 { FreezeRisk::High } else { FreezeRisk::Medium }
-        } else {
-            FreezeRisk::Low
-        };
+        let freeze_risk =
+            if !fits_budget || headroom < effective_capacity / 25 || frame_failure > 0.03 {
+                if frame_failure > 0.08 {
+                    FreezeRisk::High
+                } else {
+                    FreezeRisk::Medium
+                }
+            } else {
+                FreezeRisk::Low
+            };
         let reason = if !fits_budget {
             "minimum_30fps_floor_exceeded_budget"
         } else if tier != preferred_tier(input.user_quality).unwrap_or(tier) {
@@ -380,7 +402,12 @@ impl AdaptivePolicy {
 
 fn candidates(quality: UserQuality) -> [QualityTier; 4] {
     match quality {
-        UserQuality::Auto => [QualityTier::Original, QualityTier::K2, QualityTier::P1080, QualityTier::P720],
+        UserQuality::Auto => [
+            QualityTier::Original,
+            QualityTier::K2,
+            QualityTier::P1080,
+            QualityTier::P720,
+        ],
         UserQuality::Prefer(tier) => {
             let mut result = [QualityTier::P720; 4];
             let mut cursor = 0;
@@ -417,8 +444,12 @@ fn fec_redundancy(input: &PolicyInput, loss_upper: f64) -> f64 {
         _ => 1.45,
     };
     fec += input.burstiness.clamp(0.0, 1.0) * 0.45;
-    if input.environment.is_relay() { fec += 0.12; }
-    if input.provider == ProviderEvidence::VariableProbe { fec += 0.08; }
+    if input.environment.is_relay() {
+        fec += 0.12;
+    }
+    if input.provider == ProviderEvidence::VariableProbe {
+        fec += 0.08;
+    }
     fec.clamp(0.0, 2.40)
 }
 
@@ -428,15 +459,23 @@ fn total_rate(tier: QualityTier, fps: u8, fec: f64) -> u64 {
 
 /// Probability that more than `repair_count` packets are lost in a coded block.
 pub fn binomial_tail(packet_count: u32, repair_count: u32, loss: f64) -> f64 {
-    if packet_count == 0 || repair_count >= packet_count { return 0.0; }
-    if loss <= 0.0 { return 0.0; }
-    if loss >= 1.0 { return 1.0; }
+    if packet_count == 0 || repair_count >= packet_count {
+        return 0.0;
+    }
+    if loss <= 0.0 {
+        return 0.0;
+    }
+    if loss >= 1.0 {
+        return 1.0;
+    }
     let p = loss.clamp(0.0, 1.0);
     let q = 1.0 - p;
     let mut term = q.powi(packet_count as i32);
     let mut tail = 0.0;
     for k in 0..=packet_count {
-        if k > repair_count { tail += term; }
+        if k > repair_count {
+            tail += term;
+        }
         if k < packet_count {
             term *= ((packet_count - k) as f64 / (k + 1) as f64) * p / q;
         }
@@ -450,7 +489,10 @@ mod tests {
 
     #[test]
     fn wilson_bound_is_conservative_for_twenty_percent_loss() {
-        let observation = LossObservation { lost_packets: 2_000, total_packets: 10_000 };
+        let observation = LossObservation {
+            lost_packets: 2_000,
+            total_packets: 10_000,
+        };
         let upper = observation.wilson_upper(1.96).unwrap();
         assert!(upper > 0.20);
         assert!(upper < 0.22);
@@ -464,7 +506,10 @@ mod tests {
             measured_capacity_bps: 100_000_000,
             user_budget_bps: 100_000_000,
             loss_fraction: 0.20,
-            loss_observation: LossObservation { lost_packets: 2_000, total_packets: 10_000 },
+            loss_observation: LossObservation {
+                lost_packets: 2_000,
+                total_packets: 10_000,
+            },
             rtt_ms: 200,
             jitter_ms: 20,
             burstiness: 0.20,
@@ -488,7 +533,10 @@ mod tests {
             measured_capacity_bps: 35_000_000,
             user_budget_bps: 15_000_000,
             loss_fraction: 0.20,
-            loss_observation: LossObservation { lost_packets: 2_000, total_packets: 10_000 },
+            loss_observation: LossObservation {
+                lost_packets: 2_000,
+                total_packets: 10_000,
+            },
             rtt_ms: 300,
             jitter_ms: 50,
             burstiness: 0.60,
@@ -504,9 +552,20 @@ mod tests {
 
     #[test]
     fn independent_paths_reduce_loss_but_shared_paths_do_not_get_assumed() {
-        let base = PolicyInput { loss_fraction: 0.20, loss_observation: LossObservation { lost_packets: 2_000, total_packets: 10_000 }, ..PolicyInput::default() };
+        let base = PolicyInput {
+            loss_fraction: 0.20,
+            loss_observation: LossObservation {
+                lost_packets: 2_000,
+                total_packets: 10_000,
+            },
+            ..PolicyInput::default()
+        };
         let one = AdaptivePolicy::decide(&base);
-        let two = AdaptivePolicy::decide(&PolicyInput { multipath_requested: true, independent_paths: 2, ..base });
+        let two = AdaptivePolicy::decide(&PolicyInput {
+            multipath_requested: true,
+            independent_paths: 2,
+            ..base
+        });
         assert!(two.estimated_residual_packet_loss < one.estimated_residual_packet_loss);
     }
 
@@ -526,10 +585,16 @@ mod tests {
             measured_capacity_bps: 20_000_000,
             user_budget_bps: 10_000_000,
             loss_fraction: 0.20,
-            loss_observation: LossObservation { lost_packets: 2_000, total_packets: 10_000 },
-            rtt_ms: 200, jitter_ms: 60, burstiness: 0.60,
+            loss_observation: LossObservation {
+                lost_packets: 2_000,
+                total_packets: 10_000,
+            },
+            rtt_ms: 200,
+            jitter_ms: 60,
+            burstiness: 0.60,
             provider: ProviderEvidence::VariableProbe,
-            multipath_requested: false, independent_paths: 1,
+            multipath_requested: false,
+            independent_paths: 1,
         };
         let first = controller.decide_at(0, &constrained);
         assert_eq!(first.tier, QualityTier::P720);
@@ -539,15 +604,20 @@ mod tests {
             measured_capacity_bps: 250_000_000,
             user_budget_bps: 100_000_000,
             loss_fraction: 0.0,
-            loss_observation: LossObservation { lost_packets: 0, total_packets: 10_000 },
-            rtt_ms: 20, jitter_ms: 2, burstiness: 0.0,
+            loss_observation: LossObservation {
+                lost_packets: 0,
+                total_packets: 10_000,
+            },
+            rtt_ms: 20,
+            jitter_ms: 2,
+            burstiness: 0.0,
             provider: ProviderEvidence::StableProbe,
-            multipath_requested: false, independent_paths: 1,
+            multipath_requested: false,
+            independent_paths: 1,
         };
         let held = controller.decide_at(500, &recovered);
         assert_eq!(held.tier, QualityTier::P720);
         let upgraded = controller.decide_at(2_000, &recovered);
         assert_eq!(upgraded.tier, QualityTier::Original);
     }
-
 }

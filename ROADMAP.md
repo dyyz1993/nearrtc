@@ -1,23 +1,39 @@
 # Roadmap
 
 ## V0.1 — Multipath research baseline
-- [ ] Rust workspace and Linux x86-64 CI
-- [ ] Path/session/traffic-class interfaces
-- [ ] Direct-first / relay-fallback state machine
-- [ ] Path telemetry: RTT, loss, jitter, estimated rate, queue
-- [ ] Deterministic scheduler simulator
-- [ ] 1/2/4/10 Relay fixtures
+- [x] Rust workspace and Linux x86-64 CI
+- [x] Path/session/traffic-class interfaces
+- [x] Direct-first / relay-fallback state machine
+- [x] Path telemetry: RTT, loss, jitter, estimated rate, queue
+- [x] Deterministic scheduler simulator
+- [x] 1/2/4/10 Relay fixtures
 - [ ] Network impairment profiles and run manifest
+  - [x] Run manifest and JSONL event schema
+  - [x] Isolated netns scripts for N00–N07 (validated by syntax and dry run only)
+  - [x] User-space impairment profiles N00–N07 with delay, jitter, random/burst loss, rate cap, step changes
+  - [ ] Verified on a host with `sch_netem`
 - [ ] Standard WebRTC browser interoperability baseline
+  - [x] Headless Chromium offer/answer, trickle ICE, DTLS/SRTP-SCTP and DataChannel probe, enforced in CI
+  - [ ] Relay/TURN leg and cross-host negotiation
 - [ ] JSONL metrics and HTML benchmark report
+  - [x] JSONL event stream and `summary.json` + tables-only `report.html`
+  - [x] Benchmark matrix report: 10 fixtures × 8 profiles × 3 modes, `bench.json` + `bench.html`
+  - [ ] Report built from measured network runs rather than simulator output
 - [ ] Isolated Rattle proof-of-concept
+  - [x] Upstream commit and license pinned, assumptions and trusted base documented
+  - [x] Golden scheduler fixtures shared with the Rust implementation and checked by a test
+  - [ ] Rattle compiler built and a proof attempted (blocked: unmaintained research preview, no toolchain here)
 
 ## V0.2 — Working multipath data plane
 - [ ] Path probing and authenticated relay sessions
 - [ ] Packet sequencing, deduplication, bounded reordering
+  - [x] Pure-logic reliability layer (sequencing, dedup, bounded reorder, deadline drop)
+  - [ ] Wired into a real packet path
 - [ ] Congestion-aware multipath pacing
 - [ ] Failure detection and migration
 - [ ] Compare active/standby, striping and selective replication
+  - [x] All three modes implemented and benchmarked across the full matrix
+  - [ ] Conclusions written up from a physical network run
 
 ## V0.3 — Media adaptation
 - [ ] WebRTC media integration

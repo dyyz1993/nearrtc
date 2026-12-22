@@ -1,17 +1,38 @@
 #![forbid(unsafe_code)]
 
+//! NearRTC scheduler: path health tracking, direct-first policy,
+//! shared-bottleneck capacity accounting, a time-varying impairment model,
+//! the three scheduling modes and a deterministic simulator. Zero external
+//! dependencies; all randomness comes from an internal `SplitMix64` and all
+//! time is an explicit millisecond counter, never a wall clock.
+
 mod adaptive;
+mod bottleneck;
+mod health;
+mod impair;
+mod modes;
+mod policy;
+mod sim;
+
 pub use adaptive::*;
+pub use bottleneck::{
+    bottleneck_report, session_bottleneck_report, BottleneckGroup, BottleneckReport,
+};
+pub use health::{HealthConfig, HealthTracker, HealthTransition, PathHealth, ReasonCode};
+pub use impair::{
+    longest_loss_run, GilbertElliotConfig, ImpairmentModel, ImpairmentParams, ImpairmentProfile,
+    ImpairmentSample, ImpairmentStep,
+};
+pub use modes::{ModeDecision, ModeScheduler, SchedulingMode};
+pub use policy::{DirectFirstPolicy, ScheduleDecision};
+pub use sim::{
+    impairment_profile_for, run_mode_simulation, run_simulation, ModeSimConfig, ModeSimReport,
+    PacketOutcome, SimConfig, SimEvent, SimEventKind, SimPacket, SimPath, SimReport, SplitMix64,
+};
 
-use nearrtc_core::{PathId, PathKind, PathMetrics, PathState, TrafficClass};
+use nearrtc_core::{PathMetrics, TrafficClass};
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ScheduleDecision {
-    pub primary: PathId,
-    pub replicas: Vec<PathId>,
-    pub reason: &'static str,
-}
-
+/// Combined Direct-first path choice and adaptive media decision.
 #[derive(Clone, Debug)]
 pub struct AdaptivePathPlan {
     pub schedule: ScheduleDecision,
@@ -33,59 +54,50 @@ pub fn plan_adaptive(
 
 /// Conservative baseline: healthy Direct first; otherwise healthy Relay with
 /// lowest measured P95 RTT. No striping or bandwidth aggregation yet.
-pub fn direct_first_baseline(paths: &[PathMetrics], _traffic: TrafficClass)
-    -> Option<ScheduleDecision>
-{
-    let direct = paths.iter()
-        .filter(|p| p.kind == PathKind::Direct && p.state == PathState::Healthy)
-        .min_by_key(|p| p.rtt_p95_ms.unwrap_or(u32::MAX));
-    let selected = direct.or_else(|| paths.iter()
-        .filter(|p| p.kind == PathKind::Relay && p.state == PathState::Healthy)
-        .min_by_key(|p| p.rtt_p95_ms.unwrap_or(u32::MAX)))?;
-
-    Some(ScheduleDecision {
-        primary: selected.id,
-        replicas: vec![],
-        reason: if selected.kind == PathKind::Direct {
-            "healthy_direct_preferred"
-        } else { "direct_unavailable_relay_fallback" },
-    })
+///
+/// Thin wrapper over [`DirectFirstPolicy`] with no tracked history, kept for
+/// callers that only have a snapshot of [`PathMetrics`].
+pub fn direct_first_baseline(
+    paths: &[PathMetrics],
+    traffic: TrafficClass,
+) -> Option<ScheduleDecision> {
+    DirectFirstPolicy.select(
+        paths,
+        traffic,
+        &HealthTracker::new(HealthConfig::default()),
+        0,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nearrtc_core::{PathId, PathKind, PathState};
+
     fn p(id: u16, kind: PathKind, state: PathState, rtt: u32) -> PathMetrics {
         PathMetrics {
-            id: PathId(id), kind, state, rtt_p50_ms: Some(rtt),
-            rtt_p95_ms: Some(rtt + 5), jitter_p95_ms: Some(2),
-            loss_ppm: Some(0), estimated_rate_bps: Some(10_000_000),
-            send_queue_bytes: 0, last_ack_age_ms: Some(10),
+            id: PathId(id),
+            kind,
+            state,
+            rtt_p50_ms: Some(rtt),
+            rtt_p95_ms: Some(rtt + 5),
+            jitter_p95_ms: Some(2),
+            loss_ppm: Some(0),
+            reorder_rate_ppm: None,
+            estimated_rate_bps: Some(10_000_000),
+            send_queue_bytes: 0,
+            last_ack_age_ms: Some(10),
             shared_bottleneck_group: None,
+            sample_ts_ms: Some(0),
+            confidence: None,
         }
-    }
-    #[test]
-    fn healthy_direct_beats_faster_relay() {
-        let paths = vec![p(1, PathKind::Direct, PathState::Healthy, 40),
-                         p(2, PathKind::Relay, PathState::Healthy, 5)];
-        assert_eq!(direct_first_baseline(&paths, TrafficClass::Control).unwrap().primary, PathId(1));
-    }
-    #[test]
-    fn relay_fallback_when_direct_failed() {
-        let paths = vec![p(1, PathKind::Direct, PathState::Failed, 20),
-                         p(2, PathKind::Relay, PathState::Healthy, 80)];
-        assert_eq!(direct_first_baseline(&paths, TrafficClass::Audio).unwrap().primary, PathId(2));
-    }
-    #[test]
-    fn none_when_no_healthy_path() {
-        let paths = vec![p(1, PathKind::Direct, PathState::Failed, 20)];
-        assert!(direct_first_baseline(&paths, TrafficClass::Bulk).is_none());
     }
 
     #[test]
     fn adaptive_plan_combines_path_and_media_policy() {
         let paths = vec![p(1, PathKind::Direct, PathState::Healthy, 200)];
-        let plan = plan_adaptive(&paths, TrafficClass::VideoDelta, &PolicyInput::default()).unwrap();
+        let plan =
+            plan_adaptive(&paths, TrafficClass::VideoDelta, &PolicyInput::default()).unwrap();
         assert_eq!(plan.schedule.primary, PathId(1));
         assert!(plan.policy.zero_wait);
     }

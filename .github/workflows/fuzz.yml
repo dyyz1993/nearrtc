@@ -1,0 +1,21 @@
+name: fuzz
+on:
+  push:
+  pull_request:
+jobs:
+  json-parser:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Several seeds per pass; every job also pins the deterministic
+        # generation and the limit/error tests via the same test binary.
+        seed: ["0x2B992DDF", "0xDEADBEEF", "0x5EED2026", "0x9E3779B9", "31337", "0xC0FFEE"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Fuzz the JSON parser (seed ${{ matrix.seed }})
+        run: cargo test --manifest-path crates/Cargo.toml -p nearrtc-netlab --test json_fuzz --locked
+        env:
+          NETLAB_FUZZ_SEEDS: ${{ matrix.seed }}
+          NETLAB_FUZZ_ITERS: "2500"

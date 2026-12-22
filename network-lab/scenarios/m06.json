@@ -1,0 +1,188 @@
+{
+  "schema_version": 1,
+  "scenario_id": "M06",
+  "description": "Direct recovers plus the full 10 Relay path set",
+  "seed": 4206,
+  "direct": {
+    "enabled": "recovering",
+    "metrics": {
+      "state": "degraded",
+      "confidence": "low",
+      "rtt_p50_ms": 180,
+      "rtt_p95_ms": 320,
+      "jitter_p95_ms": 60,
+      "loss_ppm": 40000,
+      "reorder_rate_ppm": 12000,
+      "estimated_rate_bps": 2000000,
+      "send_queue_bytes": 65536,
+      "last_ack_age_ms": 200,
+      "sample_ts_ms": 100
+    },
+    "impairment": {
+      "profile": "N03",
+      "fail_windows": [{ "from_ms": 0, "until_ms": 4000 }]
+    }
+  },
+  "relays": [
+    {
+      "id": 1,
+      "metrics": {
+        "state": "healthy",
+        "confidence": "medium",
+        "rtt_p50_ms": 80,
+        "rtt_p95_ms": 110,
+        "jitter_p95_ms": 8,
+        "loss_ppm": 1000,
+        "reorder_rate_ppm": 100,
+        "estimated_rate_bps": 8000000,
+        "send_queue_bytes": 2048,
+        "last_ack_age_ms": 25,
+        "sample_ts_ms": 100
+      }
+    },
+    {
+      "id": 2,
+      "metrics": {
+        "state": "healthy",
+        "confidence": "medium",
+        "rtt_p50_ms": 90,
+        "rtt_p95_ms": 130,
+        "jitter_p95_ms": 12,
+        "loss_ppm": 1500,
+        "reorder_rate_ppm": 200,
+        "estimated_rate_bps": 8000000,
+        "send_queue_bytes": 4096,
+        "last_ack_age_ms": 28,
+        "sample_ts_ms": 100
+      }
+    },
+    {
+      "id": 3,
+      "metrics": {
+        "state": "healthy",
+        "confidence": "low",
+        "rtt_p50_ms": 110,
+        "rtt_p95_ms": 180,
+        "jitter_p95_ms": 22,
+        "loss_ppm": 4000,
+        "reorder_rate_ppm": 900,
+        "estimated_rate_bps": 6000000,
+        "send_queue_bytes": 8192,
+        "last_ack_age_ms": 40,
+        "sample_ts_ms": 100
+      }
+    },
+    {
+      "id": 4,
+      "metrics": {
+        "state": "healthy",
+        "confidence": "low",
+        "rtt_p50_ms": 125,
+        "rtt_p95_ms": 210,
+        "jitter_p95_ms": 26,
+        "loss_ppm": 5000,
+        "reorder_rate_ppm": 1100,
+        "estimated_rate_bps": 6000000,
+        "send_queue_bytes": 8192,
+        "last_ack_age_ms": 45,
+        "sample_ts_ms": 100
+      }
+    },
+    {
+      "id": 5,
+      "metrics": {
+        "state": "healthy",
+        "confidence": "medium",
+        "rtt_p50_ms": 85,
+        "rtt_p95_ms": 120,
+        "jitter_p95_ms": 10,
+        "loss_ppm": 1200,
+        "reorder_rate_ppm": 150,
+        "estimated_rate_bps": 8000000,
+        "send_queue_bytes": 2048,
+        "last_ack_age_ms": 26,
+        "sample_ts_ms": 100
+      }
+    },
+    {
+      "id": 6,
+      "metrics": {
+        "state": "healthy",
+        "confidence": "medium",
+        "rtt_p50_ms": 92,
+        "rtt_p95_ms": 135,
+        "jitter_p95_ms": 13,
+        "loss_ppm": 1800,
+        "reorder_rate_ppm": 250,
+        "estimated_rate_bps": 8000000,
+        "send_queue_bytes": 4096,
+        "last_ack_age_ms": 29,
+        "sample_ts_ms": 100
+      }
+    },
+    {
+      "id": 7,
+      "metrics": {
+        "state": "healthy",
+        "confidence": "low",
+        "rtt_p50_ms": 115,
+        "rtt_p95_ms": 190,
+        "jitter_p95_ms": 24,
+        "loss_ppm": 4500,
+        "reorder_rate_ppm": 950,
+        "estimated_rate_bps": 6000000,
+        "send_queue_bytes": 8192,
+        "last_ack_age_ms": 42,
+        "sample_ts_ms": 100
+      }
+    },
+    {
+      "id": 8,
+      "metrics": {
+        "state": "healthy",
+        "confidence": "low",
+        "rtt_p50_ms": 135,
+        "rtt_p95_ms": 230,
+        "jitter_p95_ms": 30,
+        "loss_ppm": 7000,
+        "reorder_rate_ppm": 1300,
+        "estimated_rate_bps": 6000000,
+        "send_queue_bytes": 8192,
+        "last_ack_age_ms": 48,
+        "sample_ts_ms": 100
+      }
+    },
+    {
+      "id": 9,
+      "metrics": {
+        "state": "healthy",
+        "confidence": "medium",
+        "rtt_p50_ms": 88,
+        "rtt_p95_ms": 125,
+        "jitter_p95_ms": 11,
+        "loss_ppm": 1400,
+        "reorder_rate_ppm": 180,
+        "estimated_rate_bps": 8000000,
+        "send_queue_bytes": 4096,
+        "last_ack_age_ms": 27,
+        "sample_ts_ms": 100
+      }
+    },
+    {
+      "id": 10,
+      "metrics": {
+        "state": "healthy",
+        "confidence": "low",
+        "rtt_p50_ms": 105,
+        "rtt_p95_ms": 170,
+        "jitter_p95_ms": 20,
+        "loss_ppm": 3500,
+        "reorder_rate_ppm": 800,
+        "estimated_rate_bps": 6000000,
+        "send_queue_bytes": 6144,
+        "last_ack_age_ms": 38,
+        "sample_ts_ms": 100
+      }
+    }
+  ]
+}

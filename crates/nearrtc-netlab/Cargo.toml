@@ -3,3 +3,7 @@ name = "nearrtc-netlab"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+nearrtc-core = { path = "../nearrtc-core" }
+nearrtc-scheduler = { path = "../nearrtc-scheduler" }
