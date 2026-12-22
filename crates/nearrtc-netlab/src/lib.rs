@@ -17,17 +17,30 @@
 //! - [`stats`]: repeated-run statistics over N summaries of the same
 //!   scenario: per-metric median, P50, P95, min, max and a confidence
 //!   interval, computed deterministically.
+//! - [`matrix`]: the benchmark matrix — fixtures M01-M10 crossed with
+//!   the N00-N07 impairment profiles and the three scheduler modes,
+//!   240 cells with stable ids like `M04-N03-striping`.
+//! - [`bench`]: the matrix runner — every cell through the simulator,
+//!   per-run event summaries aggregated with [`stats`], written as
+//!   `bench.json` and a tables-only `bench.html`.
 //! - [`json`]: the minimal strict JSON reader/writer they all share.
 
+pub mod bench;
 pub mod events;
 pub mod fixtures;
 pub mod json;
 pub mod manifest;
+pub mod matrix;
 pub mod replay;
 pub mod report;
 pub mod run;
 pub mod stats;
 
+pub use bench::{
+    cell_config, cell_events, cell_params, impairment_profile_for_path, run_cell, run_matrix,
+    run_seed, write_bench_report, BenchCell, BenchError, BenchReport, BENCH_SCHEMA_VERSION,
+    FAILED_SAMPLE_LOSS_PPM,
+};
 pub use events::{
     class_from_str, class_str, direction_from_str, direction_str, Event, EventError, EventField,
     EventKind, JsonlReader, JsonlWriter, EVENT_SCHEMA_VERSION,
@@ -40,6 +53,12 @@ pub use json::{Json, JsonError};
 pub use manifest::{
     commit_sha, for_scenario, now_utc_rfc3339, rustc_version, target_triple, RunManifest,
     MANIFEST_SCHEMA_VERSION,
+};
+pub use matrix::{
+    cell_id, mode_from_str, profiles_path, Matrix, MatrixCell, MatrixError, MatrixProfile,
+    MatrixScenario, TransitionLeg, ASYMMETRIC_DELAY_MS, ASYMMETRIC_JITTER_MS, ASYMMETRIC_LOSS_PPM,
+    ASYMMETRIC_RATE_BPS, BURST_BAD_LOSS_PPM, BURST_GOOD_LOSS_PPM, BURST_P_BAD_TO_GOOD_PPM,
+    BURST_P_GOOD_TO_BAD_PPM, PROFILE_STEP_AT_MS, SCHEDULER_MODES,
 };
 pub use replay::{Replay, ReplayError};
 pub use report::{
