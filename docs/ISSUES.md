@@ -50,5 +50,7 @@ Suggested labels: p0, p1, architecture, network-lab, multipath, interop, rattle,
 26. [x] Bounded reorder buffer.
 27. [~] Deadline-aware retransmission.
     Expired packets are dropped; retransmission itself is not implemented.
-28. [ ] Parser fuzzing/resource limits.
-29. [ ] Threat model and dependency license inventory.
+28. [x] Parser fuzzing/resource limits.
+    `json.rs` caps input bytes, nesting, string length, container entries and total values with typed offset errors; `tests/json_fuzz.rs` runs a deterministic fuzz suite in CI across several seeds.
+29. [x] Threat model and dependency license inventory.
+    `docs/SECURITY.md` records the trust model, replay/ordering threats, resource caps, explicit non-goals and the dependency inventory.
