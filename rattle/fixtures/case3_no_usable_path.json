@@ -1,0 +1,35 @@
+{
+  "case_id": "no_usable_path",
+  "description": "Every path failed or stale: select() returns None, documented as expected null.",
+  "traffic_class": "audio",
+  "now_ms": 6000,
+  "paths": [
+    {
+      "id": 1,
+      "kind": "direct",
+      "state": "failed",
+      "rtt_p50_ms": null,
+      "rtt_p95_ms": null,
+      "jitter_p95_ms": null,
+      "loss_ppm": null,
+      "estimated_rate_bps": null,
+      "send_queue_bytes": 0,
+      "last_ack_age_ms": 6000,
+      "sample_ts_ms": 0
+    },
+    {
+      "id": 2,
+      "kind": "relay",
+      "state": "healthy",
+      "rtt_p50_ms": 90,
+      "rtt_p95_ms": 95,
+      "jitter_p95_ms": 4,
+      "loss_ppm": 0,
+      "estimated_rate_bps": 8000000,
+      "send_queue_bytes": 0,
+      "last_ack_age_ms": 10,
+      "sample_ts_ms": 0
+    }
+  ],
+  "expected": null
+}

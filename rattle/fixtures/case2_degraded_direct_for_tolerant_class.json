@@ -1,0 +1,39 @@
+{
+  "case_id": "degraded_direct_for_tolerant_class",
+  "description": "Tolerant classes (Bulk, VideoDelta) take a degraded Direct over a healthy Relay; realtime classes take the Relay.",
+  "traffic_class": "bulk",
+  "now_ms": 6000,
+  "paths": [
+    {
+      "id": 1,
+      "kind": "direct",
+      "state": "degraded",
+      "rtt_p50_ms": 380,
+      "rtt_p95_ms": 420,
+      "jitter_p95_ms": 30,
+      "loss_ppm": 25000,
+      "estimated_rate_bps": 4000000,
+      "send_queue_bytes": 0,
+      "last_ack_age_ms": 10,
+      "sample_ts_ms": 6000
+    },
+    {
+      "id": 2,
+      "kind": "relay",
+      "state": "healthy",
+      "rtt_p50_ms": 70,
+      "rtt_p95_ms": 80,
+      "jitter_p95_ms": 5,
+      "loss_ppm": 0,
+      "estimated_rate_bps": 8000000,
+      "send_queue_bytes": 0,
+      "last_ack_age_ms": 10,
+      "sample_ts_ms": 6000
+    }
+  ],
+  "expected": {
+    "primary": 1,
+    "replicas": [],
+    "reason": "degraded_direct_selected"
+  }
+}

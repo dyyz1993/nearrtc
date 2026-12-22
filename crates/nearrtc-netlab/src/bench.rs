@@ -606,7 +606,7 @@ pub fn write_bench_report(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixtures::{scenario_fixture_path, scenarios_dir};
+    use crate::fixtures::scenarios_dir;
     use crate::matrix::profiles_path;
     use nearrtc_core::{PathId, TrafficClass};
 
