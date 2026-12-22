@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "workloads": [
+    {
+      "id": "constant_rate",
+      "description": "audio-like: fixed packet rate, fixed payload, one packet every 20 ms",
+      "generator": "constant_rate",
+      "class": "audio",
+      "packets_per_sec": 50,
+      "packet_bytes": 120,
+      "deadline_ms": 50
+    },
+    {
+      "id": "variable_bitrate",
+      "description": "video-like: bitrate moves smoothly inside 500-2500 kbps, one frame every 40 ms, a factor-5 keyframe every 2 s",
+      "generator": "variable_bitrate",
+      "class": "video_delta",
+      "keyframe_class": "video_key",
+      "min_kbps": 500,
+      "max_kbps": 2500,
+      "segment_ms": 2000,
+      "frame_interval_ms": 40,
+      "keyframe_interval_ms": 2000,
+      "keyframe_factor": 5,
+      "deadline_ms": 200
+    },
+    {
+      "id": "screen_scroll",
+      "description": "screen sharing: 4 s idle, then a dense 0.5 s burst at 60 packets/s, repeating",
+      "generator": "screen_scroll",
+      "class": "video_delta",
+      "idle_ms": 4000,
+      "burst_ms": 500,
+      "burst_interval_ms": 16,
+      "packet_bytes": 1200,
+      "deadline_ms": 100
+    },
+    {
+      "id": "idle_to_burst",
+      "description": "latency recovery: 8 s of silence, then one dense burst until the run ends",
+      "generator": "idle_to_burst",
+      "class": "video_key",
+      "idle_ms": 8000,
+      "burst_interval_ms": 16,
+      "packet_bytes": 1200,
+      "deadline_ms": 200
+    }
+  ]
+}

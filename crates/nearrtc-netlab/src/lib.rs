@@ -23,9 +23,18 @@
 //! - [`bench`]: the matrix runner — every cell through the simulator,
 //!   per-run event summaries aggregated with [`stats`], written as
 //!   `bench.json` and a tables-only `bench.html`.
+//! - [`workload`]: the deterministic traffic generators a matrix run
+//!   can use instead of the default pattern — constant rate,
+//!   variable bitrate, screen scroll and a single idle-to-burst
+//!   transition — seeded over the simulator clock, with the
+//!   `network-lab/scenarios/workloads.json` parameters.
+//! - [`deadline`]: deadline-aware retransmission over the reliability
+//!   layer of `nearrtc_core`: retransmit while a resend can still
+//!   arrive in time, abandon (and count) everything else.
 //! - [`json`]: the minimal strict JSON reader/writer they all share.
 
 pub mod bench;
+pub mod deadline;
 pub mod events;
 pub mod fixtures;
 pub mod json;
@@ -35,12 +44,14 @@ pub mod replay;
 pub mod report;
 pub mod run;
 pub mod stats;
+pub mod workload;
 
 pub use bench::{
     cell_config, cell_events, cell_params, impairment_profile_for_path, run_cell, run_matrix,
     run_seed, write_bench_report, BenchCell, BenchError, BenchReport, BENCH_SCHEMA_VERSION,
     FAILED_SAMPLE_LOSS_PPM,
 };
+pub use deadline::{AbandonReason, DeadlineRtx, RtxDecision};
 pub use events::{
     class_from_str, class_str, direction_from_str, direction_str, Event, EventError, EventField,
     EventKind, JsonlReader, JsonlWriter, EVENT_SCHEMA_VERSION,
@@ -73,6 +84,11 @@ pub use run::{
 pub use stats::{
     aggregate, confidence_interval, format_stat, metric_stats, metric_values, percentile,
     summaries_from_dir, MetricStats, StatsError, StatsReport, STATS_SCHEMA_VERSION, Z_95,
+};
+pub use workload::{
+    load_workloads, spec_by_id, workloads_path, ConstantRate, IdleToBurst, ScreenScroll,
+    TickTraffic, VariableBitrate, WorkloadError, WorkloadGenerator, WorkloadMask, WorkloadPacket,
+    WorkloadSpec, WorkloadStream, WORKLOAD_GENERATORS, WORKLOAD_SCHEMA_VERSION,
 };
 
 #[cfg(test)]
