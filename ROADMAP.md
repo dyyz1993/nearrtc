@@ -10,11 +10,15 @@
 - [ ] Network impairment profiles and run manifest
   - [x] Run manifest and JSONL event schema
   - [x] Isolated netns scripts for N00–N07 (validated by syntax and dry run only)
+  - [x] User-space impairment profiles N00–N07 with delay, jitter, random/burst loss, rate cap, step changes
   - [ ] Verified on a host with `sch_netem`
 - [ ] Standard WebRTC browser interoperability baseline
+  - [x] Headless Chromium offer/answer, trickle ICE, DTLS/SRTP-SCTP and DataChannel probe, enforced in CI
+  - [ ] Relay/TURN leg and cross-host negotiation
 - [ ] JSONL metrics and HTML benchmark report
   - [x] JSONL event stream and `summary.json` + tables-only `report.html`
-  - [ ] Benchmark report covering the N00–N07 / M01–M10 matrix
+  - [x] Benchmark matrix report: 10 fixtures × 8 profiles × 3 modes, `bench.json` + `bench.html`
+  - [ ] Report built from measured network runs rather than simulator output
 - [ ] Isolated Rattle proof-of-concept
 
 ## V0.2 — Working multipath data plane
@@ -25,6 +29,8 @@
 - [ ] Congestion-aware multipath pacing
 - [ ] Failure detection and migration
 - [ ] Compare active/standby, striping and selective replication
+  - [x] All three modes implemented and benchmarked across the full matrix
+  - [ ] Conclusions written up from a physical network run
 
 ## V0.3 — Media adaptation
 - [ ] WebRTC media integration
