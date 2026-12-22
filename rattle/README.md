@@ -8,8 +8,9 @@ it.
 Isolated from the Rust production workspace.
 
 1. Pin exact upstream Rattle commit and license — [UPSTREAM.md](UPSTREAM.md).
-2. Verify compiler build and CPU feature requirements on Linux x86-64 — not
-   attempted yet, see [STATUS.md](STATUS.md).
+2. Verify compiler build and CPU feature requirements on Linux x86-64 —
+   the pinned compiler built on this host, see [STATUS.md](STATUS.md) and
+   [UPSTREAM.md](UPSTREAM.md).
 3. Port pure deterministic logic first (scheduler/state machine) — not
    attempted yet.
 4. Share golden input/output fixtures with Rust — [fixtures/](fixtures/),

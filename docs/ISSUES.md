@@ -44,8 +44,8 @@ Suggested labels: p0, p1, architecture, network-lab, multipath, interop, rattle,
 ## P1 — Rattle
 21. [x] Pin upstream Rattle commit and license.
     `rattle/UPSTREAM.md` pins `3237c1496bb7566637d2bacf51c67d8c984d4e56`, Apache-2.0, with the upstream warnings quoted.
-22. [~] Verify compiler build and CPU requirements.
-    The pinned tree was fetched. This host has x86-64 AVX2, 4 cores and 15 GiB RAM; upstream bootstrap asks for 32 GiB and 4–6 hours, and Bazel is not installed. See `rattle/STATUS.md`.
+22. [x] Verify compiler build and CPU requirements.
+    `./bootstrap.sh` of `3237c1496bb7566637d2bacf51c67d8c984d4e56` finished on this x86-64 AVX2 host (4 cores, 15 GiB RAM). Stages 4 and 5 matched. See `rattle/STATUS.md` and `rattle/UPSTREAM.md`.
 23. [x] Pure scheduler model and shared golden fixtures.
     `rattle/fixtures/` plus `crates/nearrtc-scheduler/tests/rattle_golden.rs`, which checks the fixtures against the real scheduler.
 24. [x] Document proof assumptions and trusted computing base.
