@@ -272,6 +272,11 @@
       else if (s.state === 'succeeded' && s.nominated) nominated.push(s);
     });
     if (!pair && nominated.length) pair = nominated[nominated.length - 1];
+    if (!pair) {
+      stats.forEach((s) => {
+        if (s.type === 'candidate-pair' && s.state === 'succeeded' && !pair) pair = s;
+      });
+    }
     if (!pair) return null;
     const summarize = (c) => c ? {
       type: c.candidateType ?? null, protocol: c.protocol ?? null,
@@ -308,8 +313,12 @@
     result.done = true;
     result.ok = ok;
     result.reason = reason;
-    try { result.candidatePair = await selectedCandidatePair(pc1); }
-    catch (err) { recordError('getStats(candidate-pair)', err); }
+    try {
+      for (let i = 0; i < 20 && !result.candidatePair; i++) {
+        result.candidatePair = await selectedCandidatePair(pc1);
+        if (!result.candidatePair) await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    } catch (err) { recordError('getStats(candidate-pair)', err); }
     result.finishedAt = new Date().toISOString();
     result.durationMs = Math.round(performance.now() - t0);
     log(ok ? 'PASS' : 'FAIL: ' + reason);

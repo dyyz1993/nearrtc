@@ -31,6 +31,8 @@
 //! - [`deadline`]: deadline-aware retransmission over the reliability
 //!   layer of `nearrtc_core`: retransmit while a resend can still
 //!   arrive in time, abandon (and count) everything else.
+//! - [`udp_path`]: a localhost UDP packet path that sequences, reorders
+//!   and retransmits real datagrams through the reliability layer.
 //! - [`json`]: the minimal strict JSON reader/writer they all share.
 
 pub mod bench;
@@ -44,6 +46,7 @@ pub mod replay;
 pub mod report;
 pub mod run;
 pub mod stats;
+pub mod udp_path;
 pub mod workload;
 
 pub use bench::{
@@ -85,6 +88,7 @@ pub use stats::{
     aggregate, confidence_interval, format_stat, metric_stats, metric_values, percentile,
     summaries_from_dir, MetricStats, StatsError, StatsReport, STATS_SCHEMA_VERSION, Z_95,
 };
+pub use udp_path::{run_localhost, Datagram, UdpPathReport};
 pub use workload::{
     load_workloads, spec_by_id, workloads_path, ConstantRate, IdleToBurst, ScreenScroll,
     TickTraffic, VariableBitrate, WorkloadError, WorkloadGenerator, WorkloadMask, WorkloadPacket,

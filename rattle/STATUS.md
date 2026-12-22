@@ -29,12 +29,13 @@ build has been attempted.
 
 ## Blocked / not attempted
 
-- **Rattle compiler build** (`docs/ISSUES.md` item 22) — not attempted here,
-  by design. Upstream is an unmaintained research preview that is not
-  security audited; building it would mean running unaudited toolchain code
-  and pinning whatever commit happens to compile, without a maintainer to
-  ask. No CPU feature verification has been done either: the x86-64 feature
-  set the Rattle backend targets and requires is unknown until it builds.
+- **Rattle compiler build** (`docs/ISSUES.md` item 22) — probed on
+  2026-12-22. The pinned commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`
+  was fetched. This host is x86-64 with AVX2, 4 cores and 15 GiB RAM.
+  Upstream bootstrap asks for 32 GiB, about 10 GB of disk for a prebuilt
+  flow, Bazel, and four to six hours. Bazel is not installed here, and a
+  full bootstrap was not started. AnTT `cargo build` was started as the
+  first bootstrap step; the compiler binary itself was not produced.
 - **No proof has been produced.** Nothing about `nearrtc-scheduler` is
   verified. The Rust tests, fuzzing, and benchmarks are the only executable
   evidence of its behaviour.
