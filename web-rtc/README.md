@@ -15,6 +15,11 @@ fallback if present).
 | `run-interop.mjs` | Node driver: launches headless Chrome with a temporary user-data-dir, drives the page over CDP, prints the result JSON, exits non-zero on failure. |
 | `smoke.sh` | Runs the driver and fails on non-zero exit; writes `interop-result.json` (overridable via `NEARTC_INTEROP_JSON`). |
 | `interop-result.json` | Generated output — not tracked. |
+| `cross-peer.html` | One peer page for the cross-process and namespace runs. |
+| `run-cross-process.mjs` | Two Chrome processes on one host. |
+| `cross-host.sh` | Two network namespaces, one Chrome each. Needs root. |
+| `run-cross-host.mjs` | Signaling server, or one namespace peer driven over CDP. |
+| `tcp-forward.py` | Lets the namespace peer reach Chrome DevTools on localhost. |
 
 ## Run
 
@@ -74,10 +79,13 @@ Chrome, runs `smoke.sh`, uploads the JSON result as an artifact).
   sit on the same host, so ICE connects via a `host`/`host` pair. The relay
   scenario lives in `network-lab/turn/`: a local coturn, `iceTransportPolicy=relay`,
   and a check that the selected candidate pair is `relay`.
-- **Cross-process negotiation is covered; cross-host is not.**
+- **Cross-process negotiation is covered.**
   `node web-rtc/run-cross-process.mjs` starts two Chromium processes and a
-  local signaling server. That is still one machine. NAT traversal between
-  hosts remains open.
+  local signaling server.
+- **Two network namespaces are covered; two physical hosts are not.**
+  `sudo bash web-rtc/cross-host.sh` puts one Chrome in each namespace.
+  The successful run used host candidates `10.79.0.1` and `10.79.0.2`.
+  That is still one machine. NAT traversal between hosts remains open.
 - **No media.** DataChannel only; audio/video tracks are not exercised.
 
 ## Result JSON shape (`window.__NEARTC_INTEROP__`)

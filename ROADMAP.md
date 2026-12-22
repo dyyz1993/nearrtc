@@ -15,7 +15,8 @@
 - [ ] Standard WebRTC browser interoperability baseline
   - [x] Headless Chromium offer/answer, trickle ICE, DTLS/SRTP-SCTP and DataChannel probe, enforced in CI
   - [x] Relay/TURN leg through a local coturn (`iceTransportPolicy=relay`)
-  - [ ] Cross-host negotiation
+  - [x] Two network namespaces on one machine, separate stacks, host candidates on the veth pair
+  - [ ] Cross-host negotiation between two physical machines
 - [ ] JSONL metrics and HTML benchmark report
   - [x] JSONL event stream and `summary.json` + tables-only `report.html`
   - [x] Benchmark matrix report: 10 fixtures × 8 profiles × 3 modes, `bench.json` + `bench.html`
