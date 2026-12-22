@@ -39,6 +39,7 @@ struct ProfileRow {
 }
 
 impl ProfileRow {
+    #[allow(dead_code)] // kept as a debugging aid for fixture diffs
     fn cells(&self) -> [&str; 6] {
         [
             &self.id,

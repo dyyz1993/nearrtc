@@ -1,0 +1,39 @@
+{
+  "case_id": "healthy_direct_beats_faster_relay",
+  "description": "Healthy Direct wins over a faster healthy Relay for every class.",
+  "traffic_class": "control",
+  "now_ms": 6000,
+  "paths": [
+    {
+      "id": 1,
+      "kind": "direct",
+      "state": "healthy",
+      "rtt_p50_ms": 40,
+      "rtt_p95_ms": 45,
+      "jitter_p95_ms": 2,
+      "loss_ppm": 0,
+      "estimated_rate_bps": 10000000,
+      "send_queue_bytes": 0,
+      "last_ack_age_ms": 10,
+      "sample_ts_ms": 6000
+    },
+    {
+      "id": 2,
+      "kind": "relay",
+      "state": "healthy",
+      "rtt_p50_ms": 5,
+      "rtt_p95_ms": 10,
+      "jitter_p95_ms": 1,
+      "loss_ppm": 0,
+      "estimated_rate_bps": 10000000,
+      "send_queue_bytes": 0,
+      "last_ack_age_ms": 10,
+      "sample_ts_ms": 6000
+    }
+  ],
+  "expected": {
+    "primary": 1,
+    "replicas": [],
+    "reason": "healthy_direct_preferred"
+  }
+}
