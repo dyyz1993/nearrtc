@@ -16,6 +16,20 @@
 //! inputs give byte-identical output: no clock is read, no map is
 //! iterated, and every statistic passes through [`format_stat`].
 //!
+//! A cell can run a traffic workload (`network-lab/scenarios/
+//! workloads.json`, [`crate::workload`]) instead of the default
+//! pattern, which is every class emitting one packet every tick. The
+//! scheduler still decides per tick and class — class decisions are
+//! independent of each other and health is driven by path samples, not
+//! by traffic — so a workload run keeps the exact network behavior of
+//! the same seed and folds the workload on top: only ticks where the
+//! workload actually emits packets for a class produce that class's
+//! decision or drop event, with the folded packet count and bytes
+//! recorded in the event's `detail`. Nothing else changes: transitions,
+//! `run_start` and `run_end` are unaffected, and the run seeds stay
+//! `base_seed + run_index` (each run seeds its workload stream the
+//! same way).
+//!
 //! Run seeds are derived from the cell's base seed (the fixture's
 //! `seed`, or the fallback when it names none) as
 //! `base_seed + run_index`, so the N runs of a cell differ exactly in
@@ -28,7 +42,7 @@ use std::path::{Path, PathBuf};
 use nearrtc_core::PathMetrics;
 use nearrtc_scheduler::{
     run_mode_simulation, HealthConfig, ImpairmentParams, ImpairmentProfile, ImpairmentStep,
-    ModeSimConfig, ModeSimReport, SchedulingMode, SimConfig, SimPath,
+    ModeSimConfig, ModeSimReport, SchedulingMode, SimConfig, SimEventKind, SimPath,
 };
 
 use crate::events::{Event, EventKind, EVENT_SCHEMA_VERSION};
@@ -38,6 +52,7 @@ use crate::matrix::{Matrix, MatrixCell, MatrixProfile};
 use crate::report::{escape_html, summarize_events, Summary};
 use crate::run::{map_sim_event, SIM_DURATION_MS, SIM_TICK_MS};
 use crate::stats::{aggregate, format_stat, MetricStats, StatsReport};
+use crate::workload::{WorkloadMask, WorkloadSpec};
 
 /// The bench schema this crate writes.
 pub const BENCH_SCHEMA_VERSION: u32 = 1;
@@ -212,6 +227,14 @@ pub fn cell_config(
 /// The event stream of one cell run: `run_start` naming the cell, the
 /// mapped scheduler events, `run_end`. The mapping is the lab pipeline's
 /// [`map_sim_event`], unchanged.
+///
+/// With `workload` set, the run uses the workload's traffic pattern
+/// instead of the default one (every class, every tick): a tick's
+/// class produces its decision or drop event only when the workload
+/// mask has traffic for that tick and class, and the folded packet
+/// count and bytes ride along in the event's `detail`. The mask is the
+/// workload stream folded onto [`SIM_TICK_MS`] by
+/// [`WorkloadStream::mask`](crate::workload::WorkloadStream::mask).
 pub fn cell_events(
     cell_id: &str,
     profile_id: &str,
@@ -219,24 +242,44 @@ pub fn cell_events(
     seed: u64,
     scenario: &Scenario,
     report: &ModeSimReport,
+    workload: Option<&WorkloadMask>,
 ) -> Vec<Event> {
+    let mut start_detail = vec![
+        ("scenario_id", Json::Str(scenario.scenario_id.clone())),
+        ("cell_id", Json::Str(cell_id.to_string())),
+        ("profile_id", Json::Str(profile_id.to_string())),
+        ("mode", Json::Str(mode.as_str().to_string())),
+        ("seed", Json::number(seed)),
+        (
+            "schema_version",
+            Json::number(u64::from(EVENT_SCHEMA_VERSION)),
+        ),
+    ];
+    if let Some(mask) = workload {
+        start_detail.push(("workload", Json::Str(mask.name.clone())));
+    }
     let mut events = Vec::with_capacity(report.events.len() + 2);
-    events.push(
-        Event::new(0, 0, EventKind::RunStart).with_detail(Json::object(vec![
-            ("scenario_id", Json::Str(scenario.scenario_id.clone())),
-            ("cell_id", Json::Str(cell_id.to_string())),
-            ("profile_id", Json::Str(profile_id.to_string())),
-            ("mode", Json::Str(mode.as_str().to_string())),
-            ("seed", Json::number(seed)),
-            (
-                "schema_version",
-                Json::number(u64::from(EVENT_SCHEMA_VERSION)),
-            ),
-        ])),
-    );
+    events.push(Event::new(0, 0, EventKind::RunStart).with_detail(Json::object(start_detail)));
     let mut seq = 1u64;
     for sim_event in &report.events {
-        events.push(map_sim_event(seq, sim_event.ts_ms, &sim_event.kind));
+        let class = match &sim_event.kind {
+            SimEventKind::Schedule(_, class) | SimEventKind::NoPath(class, _) => Some(*class),
+            SimEventKind::Transition(_) => None,
+        };
+        if let (Some(mask), Some(class)) = (workload, class) {
+            // No workload traffic for this tick and class: no packet was
+            // emitted, so there is no decision or drop to record.
+            let Some(traffic) = mask.traffic_at(sim_event.ts_ms, class) else {
+                continue;
+            };
+            let event = map_sim_event(seq, sim_event.ts_ms, &sim_event.kind);
+            events.push(event.with_detail(Json::object(vec![
+                ("workload_packets", Json::number(traffic.packets)),
+                ("workload_bytes", Json::number(traffic.bytes)),
+            ])));
+        } else {
+            events.push(map_sim_event(seq, sim_event.ts_ms, &sim_event.kind));
+        }
         seq += 1;
     }
     // The stream closes at the newest event time (0 when the run produced
@@ -311,6 +354,9 @@ pub struct BenchReport {
     pub seed: u64,
     /// How many runs each cell was given.
     pub runs: usize,
+    /// The workload every cell ran instead of the default pattern, or
+    /// `None` for the default pattern.
+    pub workload: Option<String>,
     /// The impairment profiles the cells ran under: `(id, realization
     /// note)` pairs in matrix order, so every number the profiles
     /// contributed is declared in the artifact itself.
@@ -321,7 +367,7 @@ pub struct BenchReport {
 
 impl BenchReport {
     /// The report as a [`Json`] object with the fixed key order
-    /// `schema_version, seed, runs, profiles, cells`.
+    /// `schema_version, seed, runs, workload, profiles, cells`.
     pub fn to_json(&self) -> Json {
         Json::object(vec![
             (
@@ -330,6 +376,13 @@ impl BenchReport {
             ),
             ("seed", Json::number(self.seed)),
             ("runs", Json::number(self.runs as u64)),
+            (
+                "workload",
+                match &self.workload {
+                    Some(name) => Json::Str(name.clone()),
+                    None => Json::Null,
+                },
+            ),
             (
                 "profiles",
                 Json::Array(
@@ -430,6 +483,13 @@ impl BenchReport {
         row("Schema version", BENCH_SCHEMA_VERSION.to_string());
         row("Fallback seed", self.seed.to_string());
         row("Runs per cell", self.runs.to_string());
+        row(
+            "Workload",
+            self.workload
+                .as_deref()
+                .unwrap_or("default (every class, every tick)")
+                .to_string(),
+        );
         row("Fixtures", self.scenario_ids().len().to_string());
         row("Profiles", self.profile_ids().len().to_string());
         row("Modes", self.mode_names().len().to_string());
@@ -525,18 +585,30 @@ impl BenchReport {
     }
 }
 
-/// Runs one cell `runs` times and aggregates the run summaries.
+/// Runs one cell `runs` times and aggregates the run summaries. With
+/// `workload` set, every run generates its stream from the spec,
+/// seeded with the run's own seed, and folds it over the run's events
+/// (see [`cell_events`]).
 ///
 /// # Panics
 ///
 /// Panics when `runs` is zero: there is nothing to aggregate.
-pub fn run_cell(cell: &MatrixCell<'_>, fallback_seed: u64, runs: usize) -> BenchCell {
+pub fn run_cell(
+    cell: &MatrixCell<'_>,
+    fallback_seed: u64,
+    runs: usize,
+    workload: Option<&WorkloadSpec>,
+) -> BenchCell {
     assert!(runs > 0, "a cell needs at least one run to aggregate");
     let scenario = &cell.scenario.scenario;
     let base_seed = scenario.seed.unwrap_or(fallback_seed);
     let mut summaries: Vec<Summary> = Vec::with_capacity(runs);
     for run_index in 0..runs {
         let seed = run_seed(base_seed, run_index);
+        let mask = workload.map(|spec| {
+            let stream = spec.stream(seed, SIM_DURATION_MS);
+            stream.mask(SIM_TICK_MS, SIM_DURATION_MS)
+        });
         let config = cell_config(scenario, cell.profile, cell.mode, seed);
         let report = run_mode_simulation(&config);
         let events = cell_events(
@@ -546,6 +618,7 @@ pub fn run_cell(cell: &MatrixCell<'_>, fallback_seed: u64, runs: usize) -> Bench
             seed,
             scenario,
             &report,
+            mask.as_ref(),
         );
         summaries.push(summarize_events(&events));
     }
@@ -561,15 +634,23 @@ pub fn run_cell(cell: &MatrixCell<'_>, fallback_seed: u64, runs: usize) -> Bench
     }
 }
 
-/// Runs every cell of the matrix, in enumeration order.
+/// Runs every cell of the matrix, in enumeration order. With `workload`
+/// set, every cell runs the workload instead of the default pattern and
+/// the report names it.
 ///
 /// # Panics
 ///
 /// Panics when `runs` is zero.
-pub fn run_matrix(matrix: &Matrix, fallback_seed: u64, runs: usize) -> BenchReport {
+pub fn run_matrix(
+    matrix: &Matrix,
+    fallback_seed: u64,
+    runs: usize,
+    workload: Option<&WorkloadSpec>,
+) -> BenchReport {
     BenchReport {
         seed: fallback_seed,
         runs,
+        workload: workload.map(|spec| spec.id.clone()),
         profiles: matrix
             .profiles
             .iter()
@@ -578,7 +659,7 @@ pub fn run_matrix(matrix: &Matrix, fallback_seed: u64, runs: usize) -> BenchRepo
         cells: matrix
             .cells()
             .iter()
-            .map(|cell| run_cell(cell, fallback_seed, runs))
+            .map(|cell| run_cell(cell, fallback_seed, runs, workload))
             .collect(),
     }
 }
@@ -623,7 +704,7 @@ mod tests {
     fn a_cell_run_aggregates_its_summaries() {
         let matrix = load_matrix();
         let cell = first_cell(&matrix);
-        let bench_cell = run_cell(&cell, crate::SIM_DEFAULT_SEED, 3);
+        let bench_cell = run_cell(&cell, crate::SIM_DEFAULT_SEED, 3, None);
         assert_eq!(bench_cell.id, "M01-N00-active_standby");
         assert_eq!(bench_cell.scenario_id, "M01");
         assert_eq!(bench_cell.fixture, "relay-1.json");
@@ -658,8 +739,8 @@ mod tests {
     fn identical_inputs_give_identical_cells() {
         let matrix = load_matrix();
         let cell = matrix.cells()[27].clone(); // M02-N01-active_standby
-        let a = run_cell(&cell, 7, 2);
-        let b = run_cell(&cell, 7, 2);
+        let a = run_cell(&cell, 7, 2, None);
+        let b = run_cell(&cell, 7, 2, None);
         assert_eq!(a.stats, b.stats);
         assert_eq!(a.to_json_string(), b.to_json_string());
     }
@@ -669,7 +750,7 @@ mod tests {
         // All ten fixtures name a seed, so the fallback seed never
         // reaches a cell of the checked-in matrix.
         let matrix = load_matrix();
-        let report = run_matrix(&matrix, 99, 1);
+        let report = run_matrix(&matrix, 99, 1, None);
         assert!(report.cells.iter().all(|cell| cell.seed != 99));
         let seeds: Vec<u64> = report
             .cells
@@ -822,6 +903,7 @@ mod tests {
             4201,
             scenario,
             &report,
+            None,
         );
         assert_eq!(events.first().unwrap().kind, EventKind::RunStart);
         assert_eq!(events.last().unwrap().kind, EventKind::RunEnd);
@@ -842,6 +924,10 @@ mod tests {
         assert_eq!(detail.get("profile_id").unwrap().as_str(), Some("N01"));
         assert_eq!(detail.get("mode").unwrap().as_str(), Some("striping"));
         assert_eq!(detail.get("seed").unwrap().as_u64(), Some(4201));
+        assert!(
+            detail.get("workload").is_none(),
+            "the default pattern names no workload"
+        );
         // The mapped summary carries the run's decisions and transitions.
         let summary = summarize_events(&events);
         assert_eq!(summary.event_count, events.len() as u64);
@@ -852,10 +938,132 @@ mod tests {
             .any(|(class, _)| *class == TrafficClass::Control));
     }
 
+    /// The screen-scroll spec of the checked-in workloads file, as a
+    /// spec, so the workload run uses the file's parameters.
+    fn screen_scroll_spec() -> WorkloadSpec {
+        let specs = crate::workload::load_workloads(&crate::workload::workloads_path())
+            .unwrap_or_else(|e| panic!("checked-in workloads should load: {e}"));
+        crate::workload::spec_by_id(&specs, "screen_scroll")
+            .expect("the file names screen_scroll")
+            .clone()
+    }
+
+    #[test]
+    fn a_workload_run_uses_the_workload_pattern_instead_of_the_default() {
+        let matrix = load_matrix();
+        let cell = matrix.cells()[4].clone(); // M01-N01-striping
+        let scenario = &cell.scenario.scenario;
+        let spec = screen_scroll_spec();
+        let seed = 4201;
+
+        let config = cell_config(scenario, cell.profile, cell.mode, seed);
+        let report = run_mode_simulation(&config);
+        let stream = spec.stream(seed, SIM_DURATION_MS);
+        let mask = stream.mask(SIM_TICK_MS, SIM_DURATION_MS);
+        let events = cell_events(
+            &cell.id(),
+            &cell.profile.id,
+            cell.mode,
+            seed,
+            scenario,
+            &report,
+            Some(&mask),
+        );
+
+        // A well-formed stream that names the workload in run_start.
+        assert_eq!(events.first().unwrap().kind, EventKind::RunStart);
+        assert_eq!(events.last().unwrap().kind, EventKind::RunEnd);
+        let detail = events[0].detail.as_ref().unwrap();
+        assert_eq!(
+            detail.get("workload").unwrap().as_str(),
+            Some("screen_scroll")
+        );
+        let mut last_seq = None;
+        let mut last_t_ms = None;
+        for event in &events {
+            event.validate_usage().unwrap_or_else(|e| panic!("{e}"));
+            assert!(last_seq.is_none_or(|prev| event.seq > prev), "seq grows");
+            assert!(last_t_ms.is_none_or(|prev| event.t_ms >= prev), "t grows");
+            last_seq = Some(event.seq);
+            last_t_ms = Some(event.t_ms);
+            // Every decision and drop traces to workload traffic at its
+            // own tick and class, carrying the folded packet count.
+            if matches!(
+                event.kind,
+                EventKind::Decision | EventKind::PacketDroppedNoPath
+            ) {
+                let class = event.traffic_class.expect("traffic class");
+                let traffic = mask
+                    .traffic_at(event.t_ms, class)
+                    .unwrap_or_else(|| panic!("no workload traffic at {}", event.t_ms));
+                let event_detail = event.detail.as_ref().expect("workload detail");
+                assert_eq!(
+                    event_detail.get("workload_packets").unwrap().as_u64(),
+                    Some(traffic.packets)
+                );
+                assert_eq!(
+                    event_detail.get("workload_bytes").unwrap().as_u64(),
+                    Some(traffic.bytes)
+                );
+            }
+        }
+        // The workload is sparser than the default pattern, which emits
+        // one packet per class per tick.
+        let default = cell_events(
+            &cell.id(),
+            &cell.profile.id,
+            cell.mode,
+            seed,
+            scenario,
+            &report,
+            None,
+        );
+        let workload_decisions = events
+            .iter()
+            .filter(|e| e.kind == EventKind::Decision)
+            .count();
+        let default_decisions = default
+            .iter()
+            .filter(|e| e.kind == EventKind::Decision)
+            .count();
+        assert!(
+            workload_decisions < default_decisions,
+            "screen_scroll ({workload_decisions}) must decide less often than \
+             the default pattern ({default_decisions})"
+        );
+        assert!(workload_decisions > 0, "the bursts do decide");
+        // Deterministic: the same seed and spec replay identically.
+        let again = run_cell(&cell, seed, 1, Some(&spec));
+        let first = run_cell(&cell, seed, 1, Some(&spec));
+        assert_eq!(first.stats, again.stats);
+    }
+
+    #[test]
+    fn the_report_names_the_workload_it_ran() {
+        let matrix = load_matrix();
+        let spec = screen_scroll_spec();
+        let without = run_matrix(&matrix, 7, 1, None);
+        assert_eq!(without.workload, None);
+        assert!(
+            without.to_json_string().contains(r#""workload":null"#),
+            "{}",
+            &without.to_json_string()[..120]
+        );
+        assert!(without
+            .to_html()
+            .contains("default (every class, every tick)"));
+        let with = run_matrix(&matrix, 7, 1, Some(&spec));
+        assert_eq!(with.workload.as_deref(), Some("screen_scroll"));
+        assert!(with
+            .to_json_string()
+            .contains(r#""workload":"screen_scroll""#));
+        assert!(with.to_html().contains("Workload"));
+    }
+
     #[test]
     fn the_full_matrix_runs_and_is_deterministic() {
         let matrix = load_matrix();
-        let first = run_matrix(&matrix, crate::SIM_DEFAULT_SEED, 1);
+        let first = run_matrix(&matrix, crate::SIM_DEFAULT_SEED, 1, None);
         assert_eq!(first.cells.len(), 240);
         assert_eq!(first.runs, 1);
         assert_eq!(first.profiles.len(), 8);
@@ -864,7 +1072,7 @@ mod tests {
             .cells
             .iter()
             .all(|cell| !cell.stats.metrics.is_empty()));
-        let second = run_matrix(&matrix, crate::SIM_DEFAULT_SEED, 1);
+        let second = run_matrix(&matrix, crate::SIM_DEFAULT_SEED, 1, None);
         assert_eq!(first.to_json_string(), second.to_json_string());
         assert_eq!(first.to_html(), second.to_html());
     }
@@ -872,9 +1080,10 @@ mod tests {
     #[test]
     fn bench_json_has_a_fixed_shape_and_round_trips_through_the_parser() {
         let matrix = load_matrix();
-        let report = run_matrix(&matrix, 7, 1);
+        let report = run_matrix(&matrix, 7, 1, None);
         let text = report.to_json_string();
-        assert!(text.starts_with(r#"{"schema_version":1,"seed":7,"runs":1,"profiles":"#));
+        assert!(text
+            .starts_with(r#"{"schema_version":1,"seed":7,"runs":1,"workload":null,"profiles":"#));
         let value = crate::json::parse(&text).unwrap();
         assert_eq!(value, report.to_json());
         let cell = &report.cells[15];
@@ -899,7 +1108,7 @@ mod tests {
     #[test]
     fn bench_html_has_tables_only_and_no_external_assets() {
         let matrix = load_matrix();
-        let report = run_matrix(&matrix, 7, 1);
+        let report = run_matrix(&matrix, 7, 1, None);
         let html = report.to_html();
         assert!(html.starts_with("<!DOCTYPE html>"));
         assert!(html.contains("<table>"));
@@ -928,7 +1137,7 @@ mod tests {
         // A stream that never drops a packet has no drop metric; the
         // tables show the factual 0 rather than a gap.
         let matrix = load_matrix();
-        let report = run_matrix(&matrix, 7, 1);
+        let report = run_matrix(&matrix, 7, 1, None);
         for cell in &report.cells {
             if cell.metric("events:packet_dropped_no_path").is_none() {
                 let html = cell.stat_or_zero("events:packet_dropped_no_path", |m| m.p50);
@@ -942,7 +1151,7 @@ mod tests {
     #[test]
     fn bench_files_land_in_a_temp_dir() {
         let matrix = load_matrix();
-        let report = run_matrix(&matrix, 3, 1);
+        let report = run_matrix(&matrix, 3, 1, None);
         let dir = crate::tests::temp_dir("bench");
         let (json_path, html_path) = write_bench_report(&report, &dir).unwrap();
         assert_eq!(json_path, dir.join("bench.json"));
@@ -967,8 +1176,8 @@ mod tests {
         // run_matrix is run_cell over every cell, nothing more.
         let matrix = load_matrix();
         let cell = matrix.cells()[120].clone(); // M05-N05-striping
-        let direct = run_cell(&cell, 5, 2);
-        let report = run_matrix(&matrix, 5, 2);
+        let direct = run_cell(&cell, 5, 2, None);
+        let report = run_matrix(&matrix, 5, 2, None);
         let listed = report
             .cells
             .iter()
@@ -981,6 +1190,6 @@ mod tests {
     #[should_panic(expected = "at least one run")]
     fn zero_runs_is_refused() {
         let matrix = load_matrix();
-        run_cell(&first_cell(&matrix), 1, 0);
+        run_cell(&first_cell(&matrix), 1, 0, None);
     }
 }

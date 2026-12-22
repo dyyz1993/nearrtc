@@ -4,7 +4,8 @@
 //!
 //! ```text
 //! neartc-bench --out <dir> [--fixtures <dir>] [--profiles <file>]
-//!              [--modes all|<mode>[,<mode>...]] [--runs N] [--seed S]
+//!              [--workload <name>] [--modes all|<mode>[,<mode>...]]
+//!              [--runs N] [--seed S]
 //! ```
 //!
 //! Every matrix cell — fixture M01-M10 x impairment profile N00-N07 x
@@ -13,11 +14,17 @@
 //! and `bench.json` plus a tables-only `bench.html` are written into
 //! the output directory (created when missing). No network is touched.
 //!
+//! `--workload` replaces the default traffic pattern (every class
+//! emitting one packet every tick) with a named workload from
+//! `network-lab/scenarios/workloads.json`; without the flag the
+//! default pattern runs, as it always has.
+//!
 //! Determinism: for a fixed fixtures directory, profiles file, mode
 //! list, seed and run count, `bench.json` is byte-identical across
 //! invocations. Each cell's base seed is its fixture's `seed` (or
 //! `--seed` when the fixture names none); the runs of a cell use
-//! `base_seed + run_index`.
+//! `base_seed + run_index`, and a workload run seeds its stream the
+//! same way.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -25,15 +32,20 @@ use std::process::ExitCode;
 use nearrtc_netlab::bench::{run_matrix, write_bench_report, BenchError};
 use nearrtc_netlab::fixtures::scenarios_dir;
 use nearrtc_netlab::matrix::{mode_from_str, profiles_path, Matrix, SCHEDULER_MODES};
+use nearrtc_netlab::workload::{load_workloads, spec_by_id, workloads_path, WorkloadSpec};
 use nearrtc_netlab::SIM_DEFAULT_SEED;
 use nearrtc_scheduler::SchedulingMode;
 
 const USAGE: &str = concat!(
     "usage: neartc-bench --out <dir> [--fixtures <dir>] [--profiles <file>]\n",
-    "                   [--modes all|<mode>[,<mode>...]] [--runs N] [--seed S]\n",
+    "                   [--workload <name>] [--modes all|<mode>[,<mode>...]]\n",
+    "                   [--runs N] [--seed S]\n",
     "\n",
     "  --fixtures <dir>   directory with the M01-M10 fixture files\n",
     "  --profiles <file>  the N00-N07 profiles file (profiles.json)\n",
+    "  --workload <name>  a workload id from workloads.json (constant_rate,\n",
+    "                     variable_bitrate, screen_scroll, idle_to_burst)\n",
+    "                     replacing the default traffic pattern\n",
     "  --modes            `all` or a comma list of active_standby, striping,\n",
     "                     selective_replication\n",
     "  --runs N           simulation runs per cell (>= 1, default 1)\n",
@@ -44,6 +56,7 @@ const USAGE: &str = concat!(
 struct Args {
     fixtures: PathBuf,
     profiles: PathBuf,
+    workload: Option<String>,
     modes: Vec<SchedulingMode>,
     runs: usize,
     seed: u64,
@@ -55,6 +68,7 @@ impl Default for Args {
         Args {
             fixtures: scenarios_dir(),
             profiles: profiles_path(),
+            workload: None,
             modes: SCHEDULER_MODES.to_vec(),
             runs: 1,
             seed: SIM_DEFAULT_SEED,
@@ -88,6 +102,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         match flag.as_str() {
             "--fixtures" => args.fixtures = PathBuf::from(value),
             "--profiles" => args.profiles = PathBuf::from(value),
+            "--workload" => args.workload = Some(value.clone()),
             "--out" => args.out = Some(PathBuf::from(value)),
             "--runs" => {
                 args.runs = value
@@ -146,11 +161,21 @@ fn run(args: &Args) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let workload = match &args.workload {
+        Some(name) => match load_workload(name) {
+            Ok(spec) => Some(spec),
+            Err(message) => {
+                eprintln!("neartc-bench: {message}");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => None,
+    };
     let cells = matrix.cell_count();
     let scenarios = matrix.scenarios.len();
     let profiles = matrix.profiles.len();
     let modes = matrix.modes.len();
-    let report = run_matrix(&matrix, args.seed, args.runs);
+    let report = run_matrix(&matrix, args.seed, args.runs, workload.as_ref());
     match write_bench_report(&report, &out) {
         Ok((json_path, html_path)) => {
             println!(
@@ -158,6 +183,15 @@ fn run(args: &Args) -> ExitCode {
                  {} runs each",
                 report.runs
             );
+            if let Some(spec) = &workload {
+                match &spec.description {
+                    Some(description) => println!(
+                        "workload {} ({description}) replaces the default pattern",
+                        spec.id
+                    ),
+                    None => println!("workload {} replaces the default pattern", spec.id),
+                }
+            }
             println!("wrote {} and {}", json_path.display(), html_path.display());
             ExitCode::SUCCESS
         }
@@ -166,4 +200,18 @@ fn run(args: &Args) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The named workload from the checked-in `workloads.json`, or the
+/// reason it cannot be used.
+fn load_workload(name: &str) -> Result<WorkloadSpec, String> {
+    let specs = load_workloads(&workloads_path()).map_err(|e| e.to_string())?;
+    spec_by_id(&specs, name).cloned().ok_or_else(|| {
+        let names = specs
+            .iter()
+            .map(|spec| spec.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("unknown workload {name:?} (workloads.json names {names})")
+    })
 }

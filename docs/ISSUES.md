@@ -37,7 +37,8 @@ Suggested labels: p0, p1, architecture, network-lab, multipath, interop, rattle,
     `summary.json`, `report.html`, and the 240-cell `bench.json` / `bench.html`.
 19. [x] Repeated-run comparison and confidence intervals.
     Median, P50, P95 and confidence intervals across repeated runs.
-20. [ ] Screen-scroll/variable-bitrate workload.
+20. [x] Screen-scroll/variable-bitrate workload.
+    `workload.rs` generates constant-rate, variable-bitrate, screen-scroll and idle-to-burst streams from `network-lab/scenarios/workloads.json`; `neartc-bench --workload` folds them onto the matrix.
 
 ## P1 — Rattle
 21. [x] Pin upstream Rattle commit and license.
@@ -53,7 +54,7 @@ Suggested labels: p0, p1, architecture, network-lab, multipath, interop, rattle,
 25. [x] Packet sequencing and deduplication.
 26. [x] Bounded reorder buffer.
 27. [~] Deadline-aware retransmission.
-    Expired packets are dropped; retransmission itself is not implemented.
+    `DeadlineRtx` retransmits only while a resend can still meet the deadline and counts abandons; the decision is not yet wired into a real packet path.
 28. [x] Parser fuzzing/resource limits.
     `json.rs` caps input bytes, nesting, string length, container entries and total values with typed offset errors; `tests/json_fuzz.rs` runs a deterministic fuzz suite in CI across several seeds.
 29. [x] Threat model and dependency license inventory.
