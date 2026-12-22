@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NearTC cross-process WebRTC peer</title>
+</head>
+<body>
+<pre id="log">starting</pre>
+<script>
+'use strict';
+(async function () {
+  const params = new URLSearchParams(location.search);
+  const role = params.get('role') === 'answer' ? 'answer' : 'offer';
+  const signal = params.get('signal');
+  const result = {
+    schema: 'neartc-cross-process/1',
+    role,
+    done: false,
+    ok: false,
+    reason: null,
+    ice: 'new',
+    dataChannel: 'new',
+    candidateType: null,
+    rttMs: null,
+  };
+  window.__NEARTC_CROSS__ = result;
+  const log = (msg) => { document.getElementById('log').textContent += '\n' + msg; };
+  async function post(path, body) {
+    const res = await fetch(signal + path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error('signal ' + path + ' ' + res.status);
+  }
+  async function poll(path) {
+    for (let i = 0; i < 100; i++) {
+      const res = await fetch(signal + path);
+      if (res.status === 200) return res.json();
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error('timeout waiting for ' + path);
+  }
+
+  const pc = new RTCPeerConnection();
+  const pending = [];
+  pc.onicecandidate = (ev) => {
+    if (ev.candidate) post('/candidate/' + role, ev.candidate.toJSON()).catch((e) => log(String(e)));
+  };
+  pc.oniceconnectionstatechange = () => { result.ice = pc.iceConnectionState; };
+  async function addRemoteCandidate(candidate) {
+    if (pc.remoteDescription) await pc.addIceCandidate(candidate);
+    else pending.push(candidate);
+  }
+  async function flush() {
+    while (pending.length) await pc.addIceCandidate(pending.shift());
+  }
+
+  try {
+    if (role === 'offer') {
+      const dc = pc.createDataChannel('neartc-cross');
+      const opened = new Promise((resolve) => { dc.onopen = () => resolve(); });
+      dc.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'ack') result.rttMs = Math.round((performance.now() - msg.t0) * 1000) / 1000;
+      };
+      await pc.setLocalDescription(await pc.createOffer());
+      await post('/offer', pc.localDescription);
+      const answer = await poll('/answer');
+      await pc.setRemoteDescription(answer);
+      await flush();
+      (async function pull() {
+        for (let i = 0; i < 80; i++) {
+          const res = await fetch(signal + '/candidate/answer');
+          if (res.status === 200) await addRemoteCandidate(await res.json());
+          else await new Promise((r) => setTimeout(r, 50));
+        }
+      })();
+      await opened;
+      result.dataChannel = dc.readyState;
+      const t0 = performance.now();
+      dc.send(JSON.stringify({ type: 'probe', t0 }));
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('no ack')), 5000);
+        const prev = dc.onmessage;
+        dc.onmessage = (ev) => {
+          prev(ev);
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+    } else {
+      pc.ondatachannel = (ev) => {
+        const dc = ev.channel;
+        dc.onopen = () => { result.dataChannel = dc.readyState; };
+        dc.onmessage = (msg) => {
+          const body = JSON.parse(msg.data);
+          if (body.type === 'probe' && dc.readyState === 'open') {
+            dc.send(JSON.stringify({ type: 'ack', t0: body.t0 }));
+          }
+        };
+      };
+      const offer = await poll('/offer');
+      await pc.setRemoteDescription(offer);
+      await flush();
+      await pc.setLocalDescription(await pc.createAnswer());
+      await post('/answer', pc.localDescription);
+      (async function pull() {
+        for (let i = 0; i < 80; i++) {
+          const res = await fetch(signal + '/candidate/offer');
+          if (res.status === 200) await addRemoteCandidate(await res.json());
+          else await new Promise((r) => setTimeout(r, 50));
+        }
+      })();
+      const started = Date.now();
+      while (result.dataChannel !== 'open' && Date.now() - started < 8000) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
+    const stats = await pc.getStats();
+    stats.forEach((s) => {
+      if (s.type === 'local-candidate' && s.candidateType) result.candidateType = s.candidateType;
+    });
+    result.ok = result.ice === 'connected' || result.ice === 'completed' || result.dataChannel === 'open';
+    if (role === 'offer') result.ok = result.ok && result.rttMs !== null;
+    result.done = true;
+    log(result.ok ? 'PASS' : 'FAIL');
+  } catch (err) {
+    result.done = true;
+    result.ok = false;
+    result.reason = String(err && err.message ? err.message : err);
+    log('FAIL ' + result.reason);
+  }
+})();
+</script>
+</body>
+</html>

@@ -74,9 +74,10 @@ Chrome, runs `smoke.sh`, uploads the JSON result as an artifact).
   sit on the same host, so ICE connects via a `host`/`host` pair. The relay
   scenario lives in `network-lab/turn/`: a local coturn, `iceTransportPolicy=relay`,
   and a check that the selected candidate pair is `relay`.
-- **No cross-host or browser-to-browser connectivity.** One page, one process.
-  NAT traversal, `srflx`/`prflx` candidates without `--stun`, and real-world
-  signaling between machines are not covered.
+- **Cross-process negotiation is covered; cross-host is not.**
+  `node web-rtc/run-cross-process.mjs` starts two Chromium processes and a
+  local signaling server. That is still one machine. NAT traversal between
+  hosts remains open.
 - **No media.** DataChannel only; audio/video tracks are not exercised.
 
 ## Result JSON shape (`window.__NEARTC_INTEROP__`)

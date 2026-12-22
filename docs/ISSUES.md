@@ -7,7 +7,7 @@ Suggested labels: p0, p1, architecture, network-lab, multipath, interop, rattle,
 2. [x] Shared path/session/traffic-class data model.
 3. [x] Run manifest and JSONL event schema.
 4. [~] Isolated network namespace setup/cleanup scripts.
-   Scripts written and dry-run validated; not yet run on a host with `sch_netem`.
+   `lab.sh up` created `nearrtc-a`/`nearrtc-b` and ping across the veth pair succeeded. `sch_netem` is still unavailable, so `lab.sh apply` cannot run on this kernel.
 5. [x] Deterministic scheduler simulator.
 
 ## P0 — Multipath
@@ -24,14 +24,14 @@ Suggested labels: p0, p1, architecture, network-lab, multipath, interop, rattle,
     Group capacity is the max of its members, never the sum.
 
 ## P1 — Interoperability and measurement
-13. [~] Select/document WebRTC stack and gateway boundary.
-    The browser leg is standard WebRTC, proven with headless Chromium; the overlay boundary is documented in `web-rtc/README.md`. No gateway stack is selected yet.
+13. [x] Select/document WebRTC stack and gateway boundary.
+    V0.1 uses Chromium's standard WebRTC stack and no media gateway. Browsers negotiate peer-to-peer; the NearRTC multipath overlay stays outside the browser. See `docs/GATEWAY_BOUNDARY.md`.
 14. [x] Chromium WebRTC smoke test.
     `web-rtc/smoke.sh` runs in CI and asserts ICE, DTLS, SCTP and DataChannel.
 15. [x] Relay fallback interoperability scenario.
     `network-lab/turn/relay-fallback.sh` starts local coturn, forces `iceTransportPolicy=relay`, and checks a `relay` candidate pair plus DataChannel.
 16. [~] tc netem profiles N00–N07.
-    Profiles and scripts exist, and the same profiles drive user-space impairment; measured RTT is not verified on a netem host.
+    `network-lab/scripts/run_measured_profiles.py` measured N00–N04 and N06 on a real userspace UDP path. `sch_netem` is still missing, so the tc profiles themselves remain unverified.
 17. [x] Packet trace replay.
     `neartc-replay` validates and replays a recorded `events.jsonl`.
 18. [x] Metrics aggregation and HTML report.
@@ -45,7 +45,7 @@ Suggested labels: p0, p1, architecture, network-lab, multipath, interop, rattle,
 21. [x] Pin upstream Rattle commit and license.
     `rattle/UPSTREAM.md` pins `3237c1496bb7566637d2bacf51c67d8c984d4e56`, Apache-2.0, with the upstream warnings quoted.
 22. [~] Verify compiler build and CPU requirements.
-    Not attempted: the upstream is an unmaintained research preview and no toolchain is installed here. Documented as blocked in `rattle/STATUS.md`.
+    The pinned tree was fetched. This host has x86-64 AVX2, 4 cores and 15 GiB RAM; upstream bootstrap asks for 32 GiB and 4–6 hours, and Bazel is not installed. See `rattle/STATUS.md`.
 23. [x] Pure scheduler model and shared golden fixtures.
     `rattle/fixtures/` plus `crates/nearrtc-scheduler/tests/rattle_golden.rs`, which checks the fixtures against the real scheduler.
 24. [x] Document proof assumptions and trusted computing base.
@@ -54,8 +54,8 @@ Suggested labels: p0, p1, architecture, network-lab, multipath, interop, rattle,
 ## P2 — Reliability/security
 25. [x] Packet sequencing and deduplication.
 26. [x] Bounded reorder buffer.
-27. [~] Deadline-aware retransmission.
-    `DeadlineRtx` retransmits only while a resend can still meet the deadline and counts abandons; the decision is not yet wired into a real packet path.
+27. [x] Deadline-aware retransmission.
+    `neartc-udp` sends sequenced datagrams over localhost UDP, reorders them in `RecvBuffer`, and retransmits a dropped packet only while `DeadlineRtx` says the deadline still allows it.
 28. [x] Parser fuzzing/resource limits.
     `json.rs` caps input bytes, nesting, string length, container entries and total values with typed offset errors; `tests/json_fuzz.rs` runs a deterministic fuzz suite in CI across several seeds.
 29. [x] Threat model and dependency license inventory.

@@ -9,7 +9,7 @@
 - [x] 1/2/4/10 Relay fixtures
 - [ ] Network impairment profiles and run manifest
   - [x] Run manifest and JSONL event schema
-  - [x] Isolated netns scripts for N00–N07 (validated by syntax and dry run only)
+  - [x] Isolated netns scripts for N00–N07, including a live veth ping on this host
   - [x] User-space impairment profiles N00–N07 with delay, jitter, random/burst loss, rate cap, step changes
   - [ ] Verified on a host with `sch_netem`
 - [ ] Standard WebRTC browser interoperability baseline
@@ -19,7 +19,8 @@
 - [ ] JSONL metrics and HTML benchmark report
   - [x] JSONL event stream and `summary.json` + tables-only `report.html`
   - [x] Benchmark matrix report: 10 fixtures × 8 profiles × 3 modes, `bench.json` + `bench.html`
-  - [ ] Report built from measured network runs rather than simulator output
+  - [x] Measured userspace profile report (`run_measured_profiles.py`)
+  - [ ] Report built from `sch_netem` runs
 - [ ] Isolated Rattle proof-of-concept
   - [x] Upstream commit and license pinned, assumptions and trusted base documented
   - [x] Golden scheduler fixtures shared with the Rust implementation and checked by a test
@@ -29,7 +30,7 @@
 - [ ] Path probing and authenticated relay sessions
 - [ ] Packet sequencing, deduplication, bounded reordering
   - [x] Pure-logic reliability layer (sequencing, dedup, bounded reorder, deadline drop)
-  - [ ] Wired into a real packet path
+  - [x] Wired into a localhost UDP packet path (`neartc-udp`)
 - [ ] Congestion-aware multipath pacing
 - [ ] Failure detection and migration
 - [ ] Compare active/standby, striping and selective replication
