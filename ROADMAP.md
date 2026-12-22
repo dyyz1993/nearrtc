@@ -24,7 +24,8 @@
 - [ ] Isolated Rattle proof-of-concept
   - [x] Upstream commit and license pinned, assumptions and trusted base documented
   - [x] Golden scheduler fixtures shared with the Rust implementation and checked by a test
-  - [ ] Rattle compiler built and a proof attempted (blocked: unmaintained research preview, no toolchain here)
+  - [x] Rattle compiler built from the pinned source on this host
+  - [ ] A Rattle proof attempted
 
 ## V0.2 — Working multipath data plane
 - [ ] Path probing and authenticated relay sessions

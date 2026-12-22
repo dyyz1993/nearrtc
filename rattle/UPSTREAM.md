@@ -29,6 +29,28 @@ is scoped to the commit above; re-verify before relying on anything newer.
 The upstream tree was read out-of-tree and nothing from it was copied into
 this repository. Verification has not been repeated since the date above.
 
+## Compiler build on this host
+
+`./bootstrap.sh` was run out-of-tree against the pinned commit on
+2026-12-22, from 05:35 UTC to 09:51 UTC (about 4 hours 16 minutes). The
+build tree stayed outside this repository.
+
+| Field | Value |
+| --- | --- |
+| Host | x86-64 Linux, AVX2, 4 cores, 15 GiB RAM, no swap |
+| Rust | `rustc 1.99.0-nightly (d453bdd8f 2026-08-14)`, target `x86_64-unknown-linux-musl` |
+| Result | Stages 4 and 5 equal; `build/rattle` written |
+| SHA-256 | `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0` |
+| Binary | 111869920 bytes; `build/rattle --help` printed the compiler usage |
+| Peak RSS | AnTT about 6.7 GiB during stage 1; `rustc` about 4.9 GiB during the musl release build |
+| Lowest MemAvailable | about 5.6 GiB |
+| Build directory | 7.4 GiB |
+
+Upstream's README asks for 32 GiB to bootstrap from source. This run
+finished on 15 GiB. Bazel was not installed and the upstream test suite
+was not run. The final executable is not covered by a theorem, which is
+what the bootstrap script itself prints.
+
 ## Upstream status warnings (verbatim from the upstream README)
 
 > research preview
