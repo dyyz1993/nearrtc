@@ -967,14 +967,6 @@ fn confidence_from_json(value: &Json) -> Result<Option<Confidence>, FixtureError
     }
 }
 
-fn as_bool(value: &Json, context: &'static str, field: &str) -> Result<bool, FixtureError> {
-    value.as_bool().ok_or_else(|| FixtureError::BadType {
-        context,
-        field: field.to_string(),
-        expected: "a boolean",
-    })
-}
-
 fn as_str<'a>(
     value: &'a Json,
     context: &'static str,
