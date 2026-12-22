@@ -17,6 +17,8 @@
  * Usage:
  *   node web-rtc/run-interop.mjs [--json <path>] [--timeout <ms>]
  *                                [--chrome <binary>] [--stun <host[:port]>]
+ *                                [--turn <host:port>] [--turn-user <u>] [--turn-cred <c>]
+ *                                [--ice-policy all|relay] [--expect-pair host|relay]
  *                                [--url <page-url>]
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -46,11 +48,19 @@ function usage() {
   --timeout <ms>   overall wait for window.__NEARTC_INTEROP__.done (default ${DEFAULT_TIMEOUT_MS})
   --chrome <bin>   Chrome/Chromium binary to launch (default: CHROME_PATH or PATH lookup)
   --stun <host>    optional STUN server for the page (srflx candidates); needs network
+  --turn <host>    optional TURN server host:port (relay candidates)
+  --turn-user <u>  TURN username (required with --turn)
+  --turn-cred <c>  TURN credential (required with --turn)
+  --ice-policy     all (default) or relay; relay refuses host/srflx candidates
+  --expect-pair    require the selected local candidate type to be host or relay
   --url <url>      load this page URL instead of web-rtc/interop.html`;
 }
 
 function parseArgs(argv) {
-  const opts = { json: null, timeout: DEFAULT_TIMEOUT_MS, chrome: null, stun: null, url: null };
+  const opts = {
+    json: null, timeout: DEFAULT_TIMEOUT_MS, chrome: null, stun: null, url: null,
+    turn: null, turnUser: null, turnCred: null, icePolicy: 'all', expectPair: null,
+  };
   const need = (i, flag) => {
     if (i >= argv.length) throw new Error(`${flag} requires a value`);
     return argv[i];
@@ -64,6 +74,20 @@ function parseArgs(argv) {
       opts.timeout = n;
     } else if (a === '--chrome') opts.chrome = need(++i, a);
     else if (a === '--stun') opts.stun = need(++i, a);
+    else if (a === '--turn') opts.turn = need(++i, a);
+    else if (a === '--turn-user') opts.turnUser = need(++i, a);
+    else if (a === '--turn-cred') opts.turnCred = need(++i, a);
+    else if (a === '--ice-policy') {
+      opts.icePolicy = need(++i, a);
+      if (opts.icePolicy !== 'all' && opts.icePolicy !== 'relay') {
+        throw new Error('--ice-policy must be all or relay');
+      }
+    } else if (a === '--expect-pair') {
+      opts.expectPair = need(++i, a);
+      if (opts.expectPair !== 'host' && opts.expectPair !== 'relay') {
+        throw new Error('--expect-pair must be host or relay');
+      }
+    }
     else if (a === '--url') opts.url = need(++i, a);
     else if (a === '--help' || a === '-h') { console.log(usage()); process.exit(0); }
     else throw new Error(`unknown argument: ${a}\n${usage()}`);
@@ -226,13 +250,26 @@ class Cdp {
   }
 }
 
-function computePass(snapshot) {
+function computePass(snapshot, expectPair) {
   if (!snapshot) return false;
   const iceOk = ['connected', 'completed'].includes(String(snapshot.initiator?.ice?.state));
   const dtlsOk = snapshot.dtlsState === 'connected';
   const sctpOk = snapshot.sctpState === 'connected';
   const dcOk = snapshot.dataChannelState === 'open';
-  return snapshot.ok === true && iceOk && dtlsOk && sctpOk && dcOk;
+  const pairOk = !expectPair || snapshot.candidatePair?.local?.type === expectPair;
+  return snapshot.ok === true && iceOk && dtlsOk && sctpOk && dcOk && pairOk;
+}
+
+function pageUrlWithIce(baseUrl, opts) {
+  const url = new URL(baseUrl);
+  if (opts.stun) url.searchParams.set('stun', opts.stun);
+  if (opts.turn) {
+    url.searchParams.set('turn', opts.turn);
+    url.searchParams.set('turnUser', opts.turnUser ?? '');
+    url.searchParams.set('turnCred', opts.turnCred ?? '');
+  }
+  if (opts.icePolicy && opts.icePolicy !== 'all') url.searchParams.set('icePolicy', opts.icePolicy);
+  return url.href;
 }
 
 async function main() {
@@ -243,8 +280,14 @@ async function main() {
     process.exit(2);
   }
 
+  if (opts.turn && (!opts.turnUser || !opts.turnCred)) {
+    console.error('error: --turn requires --turn-user and --turn-cred');
+    process.exit(2);
+  }
+  if (opts.icePolicy === 'relay' && opts.turn && !opts.expectPair) opts.expectPair = 'relay';
+
   let pageUrl = opts.url ?? pathToFileURL(PAGE_PATH).href;
-  if (!opts.url && opts.stun) pageUrl += '?stun=' + encodeURIComponent(opts.stun);
+  if (!opts.url) pageUrl = pageUrlWithIce(pageUrl, opts);
 
   const userDataDir = mkdtempSync(path.join(tmpdir(), 'neartc-chrome-'));
   const chromeArgs = [
@@ -291,7 +334,7 @@ async function main() {
       snapshot = s;
     }
 
-    const pass = computePass(snapshot);
+    const pass = computePass(snapshot, opts.expectPair);
     const out = JSON.stringify(snapshot, null, 2);
     console.log(out);
     if (opts.json) {
@@ -304,7 +347,11 @@ async function main() {
         console.error('--- last page console output ---');
         for (const line of cdp.consoleLines) console.error('  ' + line);
       }
-      console.error(`FAIL: ${snapshot.reason ?? 'ICE/DataChannel did not reach connected'}`);
+      const pair = snapshot.candidatePair?.local?.type ?? 'none';
+      const pairNote = opts.expectPair && pair !== opts.expectPair
+        ? `; expected candidate pair ${opts.expectPair}, got ${pair}`
+        : '';
+      console.error(`FAIL: ${snapshot.reason ?? 'ICE/DataChannel did not reach connected'}${pairNote}`);
       exitCode = 1;
     } else {
       console.error(`PASS: ice=${snapshot.initiator.ice.state} dtls=${snapshot.dtlsState} sctp=${snapshot.sctpState} dc=${snapshot.dataChannelState} rtt=${snapshot.rttMs}ms pair=${snapshot.candidatePair?.local?.type}/${snapshot.candidatePair?.remote?.type}`);

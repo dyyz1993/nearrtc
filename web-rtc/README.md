@@ -26,8 +26,8 @@ bash web-rtc/smoke.sh                                   # fail-on-error wrapper
 Requirements: a local Chrome/Chromium binary (`google-chrome` by default; use
 `--chrome <bin>` or `CHROME_PATH`), Node ≥ 21. Everything runs offline against
 `file://`; the page needs no HTTP server and no network. `--stun <host>` is
-available to additionally observe `srflx` candidates (this is the only optional
-network use, and it is not part of the baseline).
+available to additionally observe `srflx` candidates. `--turn`, `--turn-user`,
+`--turn-cred` and `--ice-policy relay` drive the local TURN lab.
 
 Exit code is `0` only when ICE reached `connected`/`completed`, DTLS/SCTP
 reached `connected`, and the DataChannel delivered a probe round-trip. The
@@ -70,11 +70,10 @@ Chrome, runs `smoke.sh`, uploads the JSON result as an artifact).
   browser page cannot be taught NearTC's multipath protocol. This directory is
   the boundary marker for that claim: everything here is the "standard leg"
   that real browsers can do.
-- **No relay/TURN leg is exercised.** Both peers sit on the same host, so ICE
-  connects via a `host`/`host` pair. A relay path (`relay` candidate pair)
-  requires a TURN server and credentials, which this baseline deliberately
-  does not include. TURN behavior must be validated separately against a real
-  TURN deployment (e.g. coturn); it is out of scope here.
+- **The default smoke test does not exercise a relay/TURN leg.** Both peers
+  sit on the same host, so ICE connects via a `host`/`host` pair. The relay
+  scenario lives in `network-lab/turn/`: a local coturn, `iceTransportPolicy=relay`,
+  and a check that the selected candidate pair is `relay`.
 - **No cross-host or browser-to-browser connectivity.** One page, one process.
   NAT traversal, `srflx`/`prflx` candidates without `--stun`, and real-world
   signaling between machines are not covered.

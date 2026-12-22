@@ -22,9 +22,10 @@
 <h1>WebRTC interoperability probe</h1>
 <p>
   Two <code>RTCPeerConnection</code> peers live in this one document. They exchange an SDP
-  offer/answer and trickle ICE candidates entirely in JavaScript — no signaling server, no media
-  server, no TURN. The initiator opens a DataChannel; the receiver echoes every message back so the
-  initiator can measure a round trip.
+  offer/answer and trickle ICE candidates entirely in JavaScript — no signaling server and no media
+  server. Query parameters can add a STUN or TURN server and force
+  <code>iceTransportPolicy=relay</code>. The initiator opens a DataChannel; the receiver echoes
+  every message back so the initiator can measure a round trip.
 </p>
 
 <h2>Result</h2>
@@ -64,6 +65,7 @@
     reason: null,
     userAgent: navigator.userAgent,
     iceServers: [],
+    iceTransportPolicy: 'all',
     initiator: { role: 'initiator (offerer, sends probes)', ice: { state: 'new', trickled: 0, applied: 0, endOfCandidates: false }, connection: 'new' },
     receiver:  { role: 'receiver (answerer, echoes)',        ice: { state: 'new', trickled: 0, applied: 0, endOfCandidates: false }, connection: 'new' },
     signaling: 'negotiating',
@@ -83,8 +85,22 @@
 
   const params = new URLSearchParams(location.search);
   const stunHost = params.get('stun');
-  const iceConfig = stunHost ? { iceServers: [{ urls: ['stun:' + stunHost] }] } : {};
-  result.iceServers = stunHost ? ['stun:' + stunHost] : [];
+  const turnHost = params.get('turn');
+  const turnUser = params.get('turnUser') || '';
+  const turnCred = params.get('turnCred') || '';
+  const icePolicy = params.get('icePolicy') === 'relay' ? 'relay' : 'all';
+  const iceServers = [];
+  if (stunHost) iceServers.push({ urls: ['stun:' + stunHost] });
+  if (turnHost) {
+    iceServers.push({
+      urls: ['turn:' + turnHost + '?transport=udp'],
+      username: turnUser,
+      credential: turnCred,
+    });
+  }
+  const iceConfig = { iceServers: iceServers, iceTransportPolicy: icePolicy };
+  result.iceServers = iceServers.map((s) => s.urls[0]);
+  result.iceTransportPolicy = icePolicy;
 
   const t0 = performance.now();
   let finalized = false;

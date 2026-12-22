@@ -14,7 +14,8 @@
   - [ ] Verified on a host with `sch_netem`
 - [ ] Standard WebRTC browser interoperability baseline
   - [x] Headless Chromium offer/answer, trickle ICE, DTLS/SRTP-SCTP and DataChannel probe, enforced in CI
-  - [ ] Relay/TURN leg and cross-host negotiation
+  - [x] Relay/TURN leg through a local coturn (`iceTransportPolicy=relay`)
+  - [ ] Cross-host negotiation
 - [ ] JSONL metrics and HTML benchmark report
   - [x] JSONL event stream and `summary.json` + tables-only `report.html`
   - [x] Benchmark matrix report: 10 fixtures × 8 profiles × 3 modes, `bench.json` + `bench.html`

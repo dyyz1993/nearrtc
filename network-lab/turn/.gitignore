@@ -1,0 +1,7 @@
+run/
+__pycache__/
+*.log
+relay-result.json
+direct-result.json
+relay-negative.json
+impair-result.json

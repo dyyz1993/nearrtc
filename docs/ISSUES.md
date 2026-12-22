@@ -28,7 +28,8 @@ Suggested labels: p0, p1, architecture, network-lab, multipath, interop, rattle,
     The browser leg is standard WebRTC, proven with headless Chromium; the overlay boundary is documented in `web-rtc/README.md`. No gateway stack is selected yet.
 14. [x] Chromium WebRTC smoke test.
     `web-rtc/smoke.sh` runs in CI and asserts ICE, DTLS, SCTP and DataChannel.
-15. [ ] Relay fallback interoperability scenario.
+15. [x] Relay fallback interoperability scenario.
+    `network-lab/turn/relay-fallback.sh` starts local coturn, forces `iceTransportPolicy=relay`, and checks a `relay` candidate pair plus DataChannel.
 16. [~] tc netem profiles N00–N07.
     Profiles and scripts exist, and the same profiles drive user-space impairment; measured RTT is not verified on a netem host.
 17. [x] Packet trace replay.
