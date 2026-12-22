@@ -20,6 +20,9 @@
   - [x] Benchmark matrix report: 10 fixtures × 8 profiles × 3 modes, `bench.json` + `bench.html`
   - [ ] Report built from measured network runs rather than simulator output
 - [ ] Isolated Rattle proof-of-concept
+  - [x] Upstream commit and license pinned, assumptions and trusted base documented
+  - [x] Golden scheduler fixtures shared with the Rust implementation and checked by a test
+  - [ ] Rattle compiler built and a proof attempted (blocked: unmaintained research preview, no toolchain here)
 
 ## V0.2 — Working multipath data plane
 - [ ] Path probing and authenticated relay sessions

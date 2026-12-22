@@ -40,10 +40,14 @@ Suggested labels: p0, p1, architecture, network-lab, multipath, interop, rattle,
 20. [ ] Screen-scroll/variable-bitrate workload.
 
 ## P1 — Rattle
-21. [ ] Pin upstream Rattle commit and license.
-22. [ ] Verify compiler build and CPU requirements.
-23. [ ] Pure scheduler model and shared golden fixtures.
-24. [ ] Document proof assumptions and trusted computing base.
+21. [x] Pin upstream Rattle commit and license.
+    `rattle/UPSTREAM.md` pins `3237c1496bb7566637d2bacf51c67d8c984d4e56`, Apache-2.0, with the upstream warnings quoted.
+22. [~] Verify compiler build and CPU requirements.
+    Not attempted: the upstream is an unmaintained research preview and no toolchain is installed here. Documented as blocked in `rattle/STATUS.md`.
+23. [x] Pure scheduler model and shared golden fixtures.
+    `rattle/fixtures/` plus `crates/nearrtc-scheduler/tests/rattle_golden.rs`, which checks the fixtures against the real scheduler.
+24. [x] Document proof assumptions and trusted computing base.
+    `rattle/ASSUMPTIONS.md` separates what a proof covers from what stays trusted and what is not proved.
 
 ## P2 — Reliability/security
 25. [x] Packet sequencing and deduplication.
