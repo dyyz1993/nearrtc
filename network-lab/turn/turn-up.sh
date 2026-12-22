@@ -22,7 +22,16 @@ port_busy() {
 }
 
 if port_busy; then
+  # Distro packages often leave a system coturn on 3478. Stop it when
+  # we can, then re-check; otherwise fail with the owner still bound.
+  if command -v systemctl >/dev/null 2>&1; then
+    sudo -n systemctl stop coturn.service >/dev/null 2>&1 || true
+  fi
+fi
+
+if port_busy; then
   echo "error: UDP port ${LISTEN_PORT} is already in use" >&2
+  ss -ulnp | grep -E ":${LISTEN_PORT}([[:space:]]|$)" >&2 || true
   exit 1
 fi
 
