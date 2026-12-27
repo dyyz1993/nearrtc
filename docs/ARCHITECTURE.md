@@ -34,6 +34,8 @@ Browser WebRTC semantics and the multipath overlay are separate boundaries. A br
 
 Avoid route flapping using smoothed estimates, confidence, dwell time and hysteresis.
 
+The loopback counterpart of this chain is `neartc-migrate`: probe loss or silence fails the Direct in the health tracker, the policy falls back to the Relay, and `MigrationTracker` records one migration per traffic class. Traffic returns to the Direct only after the recovery hysteresis. The measured run is `network-lab/scripts/run_migration_lab.py`.
+
 ## Modes to compare
 - active_standby
 - striping

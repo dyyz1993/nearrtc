@@ -11,9 +11,21 @@
 //! ([`run_mode_simulation`]) drives one [`SchedulingMode`] over the
 //! time-varying impairment model from `crate::impair` and records a minimal
 //! packet ledger ([`SimPacket`]) next to the event log.
+//!
+//! The plain run is the migration run: every [`SimEventKind::Schedule`]
+//! decision is folded through a [`MigrationTracker`], so a failed or stale
+//! Direct shows up as one Direct-to-Relay [`Migration`] per traffic class
+//! the tick the policy decision changes, and the return to the Direct is
+//! gated by the health tracker's recovery hysteresis. [`SimReport`]
+//! carries the migration list next to the event log, and
+//! [`SimEventKind::Migration`] events sit in the log between the decisions
+//! of the same tick. The mode simulator emits no migrations: its Striping
+//! mode changes primaries every tick by design, which is load balancing,
+//! not failure migration.
 
 use crate::health::{HealthConfig, HealthTracker, HealthTransition};
 use crate::impair::{ImpairmentModel, ImpairmentParams, ImpairmentProfile, ImpairmentSample};
+use crate::migration::{Migration, MigrationTracker};
 use crate::modes::{ModeScheduler, SchedulingMode};
 use crate::policy::{DirectFirstPolicy, ScheduleDecision};
 use nearrtc_core::{PathId, PathKind, PathMetrics, PathState, TrafficClass};
@@ -83,6 +95,10 @@ pub enum SimEventKind {
     Transition(HealthTransition),
     /// A packet was scheduled onto a path.
     Schedule(ScheduleDecision, TrafficClass),
+    /// The primary path of one class changed ([`MigrationTracker`]).
+    /// Emitted by [`run_simulation`] only; the mode simulator does not
+    /// track migrations.
+    Migration(Migration),
     /// No usable path existed for this class.
     NoPath(TrafficClass, crate::health::ReasonCode),
 }
@@ -101,6 +117,11 @@ pub struct SimReport {
     pub events: Vec<SimEvent>,
     /// All health transitions in order.
     pub transitions: Vec<HealthTransition>,
+    /// The deterministic migration list: every class-level primary change,
+    /// in the order the loop produced them (tick order, then schema class
+    /// order). Mirrors the [`SimEventKind::Migration`] events in
+    /// [`SimReport::events`].
+    pub migrations: Vec<Migration>,
     /// New packets carried per path, sorted by [`PathId`].
     pub packets_per_path: Vec<(PathId, u64)>,
 }
@@ -162,8 +183,10 @@ pub fn run_simulation(config: &SimConfig) -> SimReport {
         tracker.register(path.id, path.kind);
     }
     let policy = DirectFirstPolicy;
+    let mut migrations = MigrationTracker::new();
     let mut events: Vec<SimEvent> = Vec::new();
     let mut transitions: Vec<HealthTransition> = Vec::new();
+    let mut migration_log: Vec<Migration> = Vec::new();
     let mut packets: Vec<(PathId, u64)> = config.paths.iter().map(|p| (p.id, 0)).collect();
 
     assert!(config.tick_ms > 0, "tick_ms must be positive");
@@ -198,10 +221,21 @@ pub fn run_simulation(config: &SimConfig) -> SimReport {
                     {
                         entry.1 += 1;
                     }
+                    // Fold the decision before the event takes ownership of
+                    // it; the migration event is appended right after the
+                    // decision that caused it.
+                    let migration = migrations.observe(class, &decision, now_ms);
                     events.push(SimEvent {
                         ts_ms: now_ms,
                         kind: SimEventKind::Schedule(decision, class),
                     });
+                    if let Some(migration) = migration {
+                        migration_log.push(migration);
+                        events.push(SimEvent {
+                            ts_ms: now_ms,
+                            kind: SimEventKind::Migration(migration),
+                        });
+                    }
                 }
                 None => events.push(SimEvent {
                     ts_ms: now_ms,
@@ -216,6 +250,7 @@ pub fn run_simulation(config: &SimConfig) -> SimReport {
     SimReport {
         events,
         transitions,
+        migrations: migration_log,
         packets_per_path: packets,
     }
 }
@@ -677,6 +712,145 @@ mod tests {
             resumes(&run_simulation(&config(19, vec![flapping, relay(2, 80)]))),
             resumes(&report)
         );
+    }
+
+    // ---- migration list ----
+
+    #[test]
+    fn failed_direct_migrates_once_per_class_and_back_after_hysteresis() {
+        let flapping = SimPath {
+            fail_from_ms: Some(1_000),
+            fail_until_ms: Some(3_000),
+            ..direct(1, 20)
+        };
+        let report = run_simulation(&config(23, vec![flapping, relay(2, 80)]));
+
+        let out: Vec<&Migration> = report
+            .migrations
+            .iter()
+            .filter(|m| m.from == PathId(1) && m.to == PathId(2))
+            .collect();
+        assert_eq!(
+            out.len(),
+            CLASSES.len(),
+            "one Direct-to-Relay migration per class"
+        );
+        assert_eq!(
+            out.iter().map(|m| m.class).collect::<Vec<_>>(),
+            CLASSES,
+            "the migration list is in schema class order"
+        );
+        assert!(
+            out.iter().all(|m| m.at_ms == 1_000),
+            "all classes move on the same tick"
+        );
+        assert!(out
+            .iter()
+            .all(|m| m.reason == ReasonCode::DirectUnavailableRelayFallback));
+
+        let back: Vec<&Migration> = report
+            .migrations
+            .iter()
+            .filter(|m| m.from == PathId(2) && m.to == PathId(1))
+            .collect();
+        assert_eq!(
+            back.len(),
+            CLASSES.len(),
+            "one Relay-to-Direct return per class"
+        );
+        let returned_at = back[0].at_ms;
+        assert!(back.iter().all(|m| m.at_ms == returned_at));
+        assert!(back
+            .iter()
+            .all(|m| m.reason == ReasonCode::HealthyDirectPreferred));
+
+        // The return may only follow the hysteresis-gated recovery of the
+        // Direct path.
+        let recovered_at = report
+            .transitions
+            .iter()
+            .find(|t| t.id == PathId(1) && t.reason == ReasonCode::DirectRecovered)
+            .map(|t| t.at_ms)
+            .expect("the Direct must recover");
+        assert!(
+            returned_at >= recovered_at,
+            "traffic returned at {returned_at} before the hysteresis recovery at {recovered_at}"
+        );
+
+        // Nothing else migrated: exactly one out and one back per class.
+        assert_eq!(report.migrations.len(), 2 * CLASSES.len());
+
+        // The event log mirrors the migration list, right after the class
+        // decision that caused each migration.
+        let logged: Vec<Migration> = report
+            .events
+            .iter()
+            .filter_map(|e| match e.kind {
+                SimEventKind::Migration(m) => Some(m),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(logged, report.migrations);
+        for migration in &report.migrations {
+            let index = report
+                .events
+                .iter()
+                .position(|e| matches!(&e.kind, SimEventKind::Migration(m) if m == migration))
+                .expect("migration is in the event log");
+            assert!(
+                matches!(&report.events[index - 1].kind,
+                    SimEventKind::Schedule(d, class) if *class == migration.class && d.primary == migration.to),
+                "a migration follows its own class decision"
+            );
+        }
+
+        // And the whole list replays byte-identically for the same seed.
+        let flapping_again = SimPath {
+            fail_from_ms: Some(1_000),
+            fail_until_ms: Some(3_000),
+            ..direct(1, 20)
+        };
+        assert_eq!(
+            run_simulation(&config(23, vec![flapping_again, relay(2, 80)])).migrations,
+            report.migrations,
+            "the migration list is deterministic"
+        );
+    }
+
+    #[test]
+    fn stale_direct_migrates_once_per_class_when_samples_stop() {
+        let going_stale = SimPath {
+            stale_from_ms: Some(2_000),
+            ..direct(1, 20)
+        };
+        let report = run_simulation(&config(29, vec![going_stale, relay(2, 80)]));
+
+        let out: Vec<&Migration> = report
+            .migrations
+            .iter()
+            .filter(|m| m.from == PathId(1) && m.to == PathId(2))
+            .collect();
+        assert_eq!(out.len(), CLASSES.len(), "one migration per class");
+        assert!(
+            out.iter().all(|m| m.at_ms == 2_000),
+            "classes move the tick the samples stop"
+        );
+        assert!(
+            report.migrations.len() == CLASSES.len(),
+            "a stale Direct never returns in this run"
+        );
+
+        // The health tracker still fails the silent path at its own bound.
+        let swept = report
+            .transitions
+            .iter()
+            .find(|t| t.id == PathId(1) && t.reason == ReasonCode::SampleStaleFailed)
+            .expect("the silent path must be swept to failed");
+        assert!(swept.at_ms >= 2_000);
+        // And after the migration: detection, then migration, in that order
+        // is not required — but traffic never went back.
+        assert!(report.events.iter().all(|e| !matches!(&e.kind,
+                SimEventKind::Schedule(d, _) if d.primary == PathId(1) && e.ts_ms >= 2_000)));
     }
 
     // ---- mode simulation ----

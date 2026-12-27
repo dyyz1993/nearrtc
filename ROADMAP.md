@@ -35,6 +35,7 @@
 - [ ] Congestion-aware multipath pacing
 - [ ] Failure detection and migration
   - [x] Probe-driven loss and staleness detection wired into the path health state machine
+  - [x] Per-class Direct-to-Relay migration and hysteresis-gated return, measured on two loopback UDP paths (`neartc-migrate`)
 - [ ] Compare active/standby, striping and selective replication
   - [x] All three modes implemented and benchmarked across the full matrix
   - [ ] Conclusions written up from a physical network run

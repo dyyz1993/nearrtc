@@ -10,6 +10,11 @@
 //! [`EventKind`] fills exactly the fields it owns. [`JsonlReader`] (and
 //! [`Event::from_json`]) read the same lines back and enforce the same
 //! invariants, so what the writer emits round-trips through the reader.
+//!
+//! Schema versions: v2 adds [`EventKind::Migration`] and nothing else —
+//! the change is additive, so a v1 stream is a valid v2 stream and is
+//! still accepted by [`JsonlReader`] and [`Replay`](crate::replay::Replay)
+//! unchanged. [`EVENT_SCHEMA_VERSION`] is the version this crate writes.
 
 use core::fmt;
 use std::io::{BufRead, Write as IoWrite};
@@ -18,8 +23,9 @@ use nearrtc_core::{Direction, PathId, TrafficClass};
 
 use crate::json::Json;
 
-/// The event schema version this crate writes.
-pub const EVENT_SCHEMA_VERSION: u32 = 1;
+/// The event schema version this crate writes. v2 added the `migration`
+/// kind; the change is additive, so v1 streams remain valid and readable.
+pub const EVENT_SCHEMA_VERSION: u32 = 2;
 
 /// What happened. The event vocabulary of a run.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -30,6 +36,9 @@ pub enum EventKind {
     HealthTransition,
     /// The scheduler picked a path for traffic of one class.
     Decision,
+    /// One traffic class migrated between paths because the policy
+    /// decision changed.
+    Migration,
     /// Traffic was dropped because no usable path existed.
     PacketDroppedNoPath,
     /// Last event of a run; no session or path fields are used.
@@ -38,10 +47,11 @@ pub enum EventKind {
 
 impl EventKind {
     /// All kinds in schema order.
-    pub const ALL: [EventKind; 5] = [
+    pub const ALL: [EventKind; 6] = [
         EventKind::RunStart,
         EventKind::HealthTransition,
         EventKind::Decision,
+        EventKind::Migration,
         EventKind::PacketDroppedNoPath,
         EventKind::RunEnd,
     ];
@@ -52,6 +62,7 @@ impl EventKind {
             EventKind::RunStart => "run_start",
             EventKind::HealthTransition => "health_transition",
             EventKind::Decision => "decision",
+            EventKind::Migration => "migration",
             EventKind::PacketDroppedNoPath => "packet_dropped_no_path",
             EventKind::RunEnd => "run_end",
         }
@@ -131,6 +142,18 @@ fn field_use(kind: EventKind, field: EventField) -> FieldUse {
             | EventField::Reason => FieldUse::Required,
             EventField::From | EventField::To => FieldUse::Forbidden,
         },
+        EventKind::Migration => match field {
+            // A migration moves one class from one path to another, so it
+            // is the one kind that fills every field: `path` repeats the
+            // destination, `from`/`to` carry the old and new path.
+            EventField::Session
+            | EventField::Direction
+            | EventField::Path
+            | EventField::TrafficClass
+            | EventField::From
+            | EventField::To
+            | EventField::Reason => FieldUse::Required,
+        },
         EventKind::PacketDroppedNoPath => match field {
             // No path exists: `path` must stay null, that is the point.
             EventField::Path | EventField::From | EventField::To => FieldUse::Forbidden,
@@ -154,13 +177,16 @@ pub struct Event {
     pub session: Option<u64>,
     /// Direction whose path set the event concerns.
     pub direction: Option<Direction>,
-    /// Path the event concerns (the new path on transitions).
+    /// Path the event concerns (the new path on transitions and
+    /// migrations).
     pub path: Option<PathId>,
     /// Traffic class the event concerns.
     pub traffic_class: Option<TrafficClass>,
-    /// Previous path on a [`EventKind::HealthTransition`].
+    /// Previous path on a [`EventKind::HealthTransition`] or
+    /// [`EventKind::Migration`].
     pub from: Option<PathId>,
-    /// Next path on a [`EventKind::HealthTransition`].
+    /// Next path on a [`EventKind::HealthTransition`] or
+    /// [`EventKind::Migration`].
     pub to: Option<PathId>,
     /// Machine-readable reason code, e.g. `healthy_direct_preferred`.
     pub reason: Option<String>,
@@ -751,8 +777,33 @@ mod tests {
     }
 
     #[test]
-    fn schema_version_is_one() {
-        assert_eq!(EVENT_SCHEMA_VERSION, 1);
+    fn schema_version_is_two_and_v1_streams_still_replay() {
+        assert_eq!(EVENT_SCHEMA_VERSION, 2);
+        // A v1 stream: run_start declares schema_version 1 and no
+        // migration event exists. v2 only added a kind, so the v2 reader
+        // must accept the stream untouched.
+        let v1 = [
+            Event::new(1, 0, EventKind::RunStart).with_detail(Json::object(vec![
+                ("scenario_id", "M02".into()),
+                ("seed", Json::number(4202)),
+                ("schema_version", Json::number(1)),
+            ])),
+            Event::new(2, 250, EventKind::HealthTransition)
+                .with_session(1)
+                .with_direction(Direction::Send)
+                .with_path(PathId(1))
+                .with_from_to(PathId(1), PathId(1))
+                .with_reason("sample_stale_failed"),
+            Event::new(3, 250, EventKind::Decision)
+                .with_session(1)
+                .with_direction(Direction::Send)
+                .with_path(PathId(2))
+                .with_traffic_class(TrafficClass::Audio)
+                .with_reason("direct_unavailable_relay_fallback"),
+            Event::new(4, 500, EventKind::RunEnd),
+        ];
+        let read_back = read_bytes(&write_bytes(&v1)).unwrap();
+        assert_eq!(read_back, v1, "a v1 stream replays unchanged under v2");
     }
 
     #[test]
@@ -763,6 +814,7 @@ mod tests {
                 EventKind::RunStart,
                 EventKind::HealthTransition,
                 EventKind::Decision,
+                EventKind::Migration,
                 EventKind::PacketDroppedNoPath,
                 EventKind::RunEnd,
             ]
@@ -774,7 +826,77 @@ mod tests {
         assert_eq!(EventKind::parse("run_start"), Some(EventKind::RunStart));
         assert_eq!(EventKind::parse("RUN_START"), None);
         assert_eq!(EventKind::parse("packet_drop"), None);
+        assert_eq!(EventKind::parse("migration"), Some(EventKind::Migration));
         assert_eq!(EventKind::parse(""), None);
+    }
+
+    #[test]
+    fn migration_line_carries_old_and_new_path_and_class() {
+        let event = Event::new(7, 2_000, EventKind::Migration)
+            .with_session(1)
+            .with_direction(Direction::Send)
+            .with_path(PathId(2))
+            .with_traffic_class(TrafficClass::Audio)
+            .with_from_to(PathId(1), PathId(2))
+            .with_reason("direct_unavailable_relay_fallback");
+        assert_eq!(
+            event.to_line(),
+            concat!(
+                r#"{"seq":7,"t_ms":2000,"kind":"migration","session":1,"#,
+                r#""direction":"send","path":2,"traffic_class":"audio","#,
+                r#""from":1,"to":2,"reason":"direct_unavailable_relay_fallback","detail":null}"#
+            )
+        );
+        assert_eq!(event.validate_usage(), Ok(()));
+        assert_eq!(Event::from_json(&event.to_json()).unwrap(), event);
+    }
+
+    #[test]
+    fn migration_requires_every_its_fields() {
+        // Everything except session, in order, so each step reports the
+        // one field that is still missing.
+        let complete = || {
+            Event::new(1, 0, EventKind::Migration)
+                .with_session(1)
+                .with_direction(Direction::Send)
+                .with_path(PathId(2))
+                .with_traffic_class(TrafficClass::Bulk)
+                .with_from_to(PathId(1), PathId(2))
+                .with_reason("direct_unavailable_relay_fallback")
+        };
+        assert_eq!(complete().validate_usage(), Ok(()));
+
+        let strip = |field: EventField| {
+            let mut json = complete().to_json();
+            if let Json::Object(pairs) = &mut json {
+                pairs.retain(|(k, _)| k != field.as_str());
+            }
+            Event::from_json(&json).unwrap_err()
+        };
+        for field in EVENT_FIELDS {
+            assert_eq!(
+                strip(field),
+                EventError::MissingKey {
+                    key: field.as_str()
+                },
+                "migration without `{}` must be rejected",
+                field
+            );
+        }
+        // And a migration with a null required field breaks the contract
+        // even when the key is present.
+        let mut json = complete().to_json();
+        if let Json::Object(pairs) = &mut json {
+            let slot = pairs.iter_mut().find(|(k, _)| k == "to").unwrap();
+            slot.1 = Json::Null;
+        }
+        assert_eq!(
+            Event::from_json(&json),
+            Err(EventError::MissingField {
+                kind: EventKind::Migration,
+                field: EventField::To,
+            })
+        );
     }
 
     #[test]
@@ -811,7 +933,7 @@ mod tests {
                 r#"{"seq":0,"t_ms":0,"kind":"run_start","session":null,"#,
                 r#""direction":null,"path":null,"traffic_class":null,"#,
                 r#""from":null,"to":null,"reason":null,"#,
-                r#""detail":{"scenario_id":"M04","seed":42,"schema_version":1}}"#
+                r#""detail":{"scenario_id":"M04","seed":42,"schema_version":2}}"#
             )
         );
     }

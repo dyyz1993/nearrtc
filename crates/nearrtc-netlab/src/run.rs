@@ -17,6 +17,9 @@
 //!   as `from_state`/`to_state`; `reason` is [`ReasonCode::as_str`].
 //! - `Schedule` -> `decision`: `path` is the chosen primary, `reason` the
 //!   policy reason.
+//! - `Migration` -> `migration`: one class moved between paths because the
+//!   policy decision changed; `path` repeats the destination, `from`/`to`
+//!   carry the old and new path, `traffic_class` the moved class.
 //! - `NoPath` -> `packet_dropped_no_path`: `path` stays `null`, that is
 //!   the point of the kind.
 //!
@@ -229,6 +232,13 @@ pub fn map_sim_event(seq: u64, t_ms: u64, kind: &SimEventKind) -> Event {
             .with_path(decision.primary)
             .with_traffic_class(*class)
             .with_reason(decision.reason.as_str()),
+        SimEventKind::Migration(migration) => Event::new(seq, t_ms, EventKind::Migration)
+            .with_session(SESSION_ID)
+            .with_direction(Direction::Send)
+            .with_path(migration.to)
+            .with_traffic_class(migration.class)
+            .with_from_to(migration.from, migration.to)
+            .with_reason(migration.reason.as_str()),
         SimEventKind::NoPath(class, reason) => {
             Event::new(seq, t_ms, EventKind::PacketDroppedNoPath)
                 .with_session(SESSION_ID)

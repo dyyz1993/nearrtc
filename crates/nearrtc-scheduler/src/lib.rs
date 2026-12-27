@@ -2,15 +2,16 @@
 
 //! NearRTC scheduler: path health tracking, direct-first policy,
 //! shared-bottleneck capacity accounting, a time-varying impairment model,
-//! the three scheduling modes, a deterministic probe scheduler and a
-//! deterministic simulator. Zero external dependencies; all randomness
-//! comes from an internal `SplitMix64` and all time is an explicit
-//! millisecond counter, never a wall clock.
+//! the three scheduling modes, a deterministic probe scheduler, traffic
+//! class migration tracking and a deterministic simulator. Zero external
+//! dependencies; all randomness comes from an internal `SplitMix64` and
+//! all time is an explicit millisecond counter, never a wall clock.
 
 mod adaptive;
 mod bottleneck;
 mod health;
 mod impair;
+mod migration;
 mod modes;
 mod policy;
 mod probe;
@@ -25,6 +26,7 @@ pub use impair::{
     longest_loss_run, GilbertElliotConfig, ImpairmentModel, ImpairmentParams, ImpairmentProfile,
     ImpairmentSample, ImpairmentStep,
 };
+pub use migration::{Migration, MigrationTracker, TRAFFIC_CLASSES};
 pub use modes::{ModeDecision, ModeScheduler, SchedulingMode};
 pub use policy::{DirectFirstPolicy, ScheduleDecision};
 pub use probe::{ProbeConfig, ProbeOutcome, ProbeScheduler, ProbeStats};
