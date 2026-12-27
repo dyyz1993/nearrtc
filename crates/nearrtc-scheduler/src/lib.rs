@@ -1,10 +1,11 @@
 #![forbid(unsafe_code)]
 
 //! NearRTC scheduler: path health tracking, direct-first policy,
-//! shared-bottleneck capacity accounting, a time-varying impairment model,
-//! the three scheduling modes and a deterministic simulator. Zero external
-//! dependencies; all randomness comes from an internal `SplitMix64` and all
-//! time is an explicit millisecond counter, never a wall clock.
+//! relay authentication gating, shared-bottleneck capacity accounting, a
+//! time-varying impairment model, the three scheduling modes and a
+//! deterministic simulator. Zero external dependencies; all randomness comes
+//! from an internal `SplitMix64` and all time is an explicit millisecond
+//! counter, never a wall clock.
 
 mod adaptive;
 mod bottleneck;
@@ -12,6 +13,7 @@ mod health;
 mod impair;
 mod modes;
 mod policy;
+mod relay_gate;
 mod sim;
 
 pub use adaptive::*;
@@ -25,6 +27,7 @@ pub use impair::{
 };
 pub use modes::{ModeDecision, ModeScheduler, SchedulingMode};
 pub use policy::{DirectFirstPolicy, ScheduleDecision};
+pub use relay_gate::RelayGate;
 pub use sim::{
     impairment_profile_for, run_mode_simulation, run_simulation, ModeSimConfig, ModeSimReport,
     PacketOutcome, SimConfig, SimEvent, SimEventKind, SimPacket, SimPath, SimReport, SplitMix64,

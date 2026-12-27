@@ -152,7 +152,16 @@
         log(fromSide + ': end-of-candidates');
       }
     };
-    fromPc.onicecandidateerror = (ev) => recordError('icecandidateerror(' + fromSide + ')', ev.errorText || ev);
+    fromPc.onicecandidateerror = (ev) => {
+      const text = ev.errorText || String(ev);
+      recordError('icecandidateerror(' + fromSide + ')', text);
+      // Under iceTransportPolicy=relay the TURN allocation is the only way
+      // to gather candidates, so a candidate error is fatal for this probe:
+      // finalize now instead of waiting out the timeout.
+      if (icePolicy === 'relay') {
+        finalize(false, 'icecandidateerror(' + fromSide + '): ' + text + ' (relay-only policy)');
+      }
+    };
   }
 
   function watch(pc, side) {
@@ -161,6 +170,9 @@
       log(side + ' ice: ' + pc.iceConnectionState);
       render();
       maybeFinalize();
+      if (pc.iceConnectionState === 'failed' && !finalized) {
+        finalize(false, side + ' ICE failed');
+      }
     };
     pc.onconnectionstatechange = () => {
       result[side].connection = pc.connectionState;
@@ -313,14 +325,16 @@
     result.done = true;
     result.ok = ok;
     result.reason = reason;
+    // Stamp the timing first: automation may read the snapshot as soon as
+    // done is true, and the candidate-pair lookup below can take ~1 s.
+    result.finishedAt = new Date().toISOString();
+    result.durationMs = Math.round(performance.now() - t0);
     try {
       for (let i = 0; i < 20 && !result.candidatePair; i++) {
         result.candidatePair = await selectedCandidatePair(pc1);
         if (!result.candidatePair) await new Promise((resolve) => setTimeout(resolve, 50));
       }
     } catch (err) { recordError('getStats(candidate-pair)', err); }
-    result.finishedAt = new Date().toISOString();
-    result.durationMs = Math.round(performance.now() - t0);
     log(ok ? 'PASS' : 'FAIL: ' + reason);
     render();
   }

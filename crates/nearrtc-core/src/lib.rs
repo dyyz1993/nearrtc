@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 
+mod relay;
 mod reliability;
 mod session;
 
+pub use relay::{RelayAuth, RelayAuthError, RelayAuthEvent, RelayAuthState, RelayAuthTransition};
 pub use reliability::{
     Outgoing, Pushed, RecvBuffer, Reject, Released, ReorderConfig, SendSequencer, Seq, Stats,
 };

@@ -1,4 +1,5 @@
 run/
+run-auth/
 __pycache__/
 *.log
 relay-result.json

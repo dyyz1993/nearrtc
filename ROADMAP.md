@@ -28,6 +28,9 @@
 
 ## V0.2 — Working multipath data plane
 - [ ] Path probing and authenticated relay sessions
+  - [x] Relay lease state machine (`RelayAuth`) and per-relay authorization gate (`RelayGate`), fail-closed and driven by an injected clock
+  - [x] Authenticated relay lab: coturn TURN REST credentials; valid credential opens a relay DataChannel, 401/expired/tampered fail ICE within 8 s (`network-lab/turn/relay-auth.sh`)
+  - [ ] Path probing
 - [ ] Packet sequencing, deduplication, bounded reordering
   - [x] Pure-logic reliability layer (sequencing, dedup, bounded reorder, deadline drop)
   - [x] Wired into a localhost UDP packet path (`neartc-udp`)
