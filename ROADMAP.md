@@ -28,11 +28,13 @@
 
 ## V0.2 — Working multipath data plane
 - [ ] Path probing and authenticated relay sessions
+  - [x] Deterministic probe scheduler and estimator over a real loopback UDP echo path (`neartc-probe`)
 - [ ] Packet sequencing, deduplication, bounded reordering
   - [x] Pure-logic reliability layer (sequencing, dedup, bounded reorder, deadline drop)
   - [x] Wired into a localhost UDP packet path (`neartc-udp`)
 - [ ] Congestion-aware multipath pacing
 - [ ] Failure detection and migration
+  - [x] Probe-driven loss and staleness detection wired into the path health state machine
 - [ ] Compare active/standby, striping and selective replication
   - [x] All three modes implemented and benchmarked across the full matrix
   - [ ] Conclusions written up from a physical network run
