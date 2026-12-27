@@ -17,7 +17,7 @@ A multipath-first, low-latency real-time transport engine for Nearo.
 A proprietary multipath overlay is not automatically browser WebRTC. Document whether browsers connect to a WebRTC gateway or compatible endpoint. Do not claim transparent browser multipath until tested.
 
 ## Layout
-- `docs/`: architecture, protocol, network matrix, acceptance
+- `docs/`: architecture, protocol, network matrix, acceptance, and the [handover](docs/HANDOVER.md) for work still in open pull requests
 - `crates/`: Rust workspace
 - `rattle/`: isolated verification track
 - `network-lab/`: reproducible Linux impairment scenarios and the local TURN relay lab
