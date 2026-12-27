@@ -60,3 +60,7 @@ Suggested labels: p0, p1, architecture, network-lab, multipath, interop, rattle,
     `json.rs` caps input bytes, nesting, string length, container entries and total values with typed offset errors; `tests/json_fuzz.rs` runs a deterministic fuzz suite in CI across several seeds.
 29. [x] Threat model and dependency license inventory.
     `docs/SECURITY.md` records the trust model, replay/ordering threats, resource caps, explicit non-goals and the dependency inventory.
+
+## P1 — Path probing (V0.2)
+30. [x] Deterministic probe scheduler and estimator over real loopback UDP.
+    `nearrtc-scheduler::probe` schedules per-path probes (faster while a path is unconfirmed, steady once it answers, bounded exponential backoff once it stops answering) and folds replies and timeouts into a bounded window that produces RTT P50/P95, loss in ppm and ack age; `neartc-probe` drives it against a loopback UDP echo server. Impairment is a sender-side withhold (`--drop-every N`, `--drop-all`) — not `sch_netem` and not a second host. Loss drives the health state machine to degraded/failed and silence fails the path with `sample_stale_failed` within `stale_after_ms`.

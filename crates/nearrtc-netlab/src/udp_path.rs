@@ -23,6 +23,13 @@ pub const MAGIC: &[u8; 4] = b"NRTC";
 /// Fixed header length: magic, seq, deadline, class, flags, payload length.
 pub const HEADER_LEN: usize = 4 + 8 + 8 + 1 + 1 + 2;
 
+/// Flags bit 0: this datagram is a retransmission.
+pub const FLAG_RETRANSMIT: u8 = 0b01;
+/// Flags bit 1: this datagram is a path probe. The payload is echoed back
+/// byte-for-byte by the lab echo server so the sender can measure a round
+/// trip; [`Datagram::probe`] datagrams carry an 8-byte nonce as payload.
+pub const FLAG_PROBE: u8 = 0b10;
+
 /// One decoded lab datagram.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Datagram {
@@ -34,6 +41,8 @@ pub struct Datagram {
     pub class: u8,
     /// True when this datagram is a retransmission.
     pub retransmit: bool,
+    /// True when this datagram is a path probe to be echoed verbatim.
+    pub probe: bool,
     /// Payload bytes.
     pub payload: Vec<u8>,
 }
@@ -52,12 +61,19 @@ pub enum DecodeError {
 impl Datagram {
     /// Encodes the datagram as one UDP payload.
     pub fn encode(&self) -> Vec<u8> {
+        let mut flags = 0u8;
+        if self.retransmit {
+            flags |= FLAG_RETRANSMIT;
+        }
+        if self.probe {
+            flags |= FLAG_PROBE;
+        }
         let mut out = Vec::with_capacity(HEADER_LEN + self.payload.len());
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&self.seq.to_be_bytes());
         out.extend_from_slice(&self.deadline_ms.to_be_bytes());
         out.push(self.class);
-        out.push(u8::from(self.retransmit));
+        out.push(flags);
         out.extend_from_slice(&(self.payload.len() as u16).to_be_bytes());
         out.extend_from_slice(&self.payload);
         out
@@ -74,7 +90,9 @@ impl Datagram {
         let seq = u64::from_be_bytes(bytes[4..12].try_into().unwrap());
         let deadline_ms = u64::from_be_bytes(bytes[12..20].try_into().unwrap());
         let class = bytes[20];
-        let retransmit = bytes[21] != 0;
+        let flags = bytes[21];
+        let retransmit = flags & FLAG_RETRANSMIT != 0;
+        let probe = flags & FLAG_PROBE != 0;
         let len = u16::from_be_bytes(bytes[22..24].try_into().unwrap()) as usize;
         if bytes.len() != HEADER_LEN + len {
             return Err(DecodeError::BadLength);
@@ -84,6 +102,7 @@ impl Datagram {
             deadline_ms,
             class,
             retransmit,
+            probe,
             payload: bytes[HEADER_LEN..].to_vec(),
         })
     }
@@ -128,6 +147,7 @@ pub fn run_localhost(count: u64, drop_seq: Option<u64>) -> io::Result<UdpPathRep
             deadline_ms: stamped.deadline_ms,
             class: 4,
             retransmit: false,
+            probe: false,
             payload: format!("pkt-{}", stamped.seq).into_bytes(),
         };
         if drop_seq != Some(datagram.seq) {
@@ -212,6 +232,7 @@ mod tests {
             deadline_ms: 50,
             class: 1,
             retransmit: true,
+            probe: false,
             payload: b"hello".to_vec(),
         };
         assert_eq!(Datagram::decode(&datagram.encode()).unwrap(), datagram);
@@ -219,6 +240,28 @@ mod tests {
         let mut bad = datagram.encode();
         bad[0] = b'X';
         assert_eq!(Datagram::decode(&bad), Err(DecodeError::BadMagic));
+    }
+
+    #[test]
+    fn probe_datagram_round_trips_and_keeps_flags_apart() {
+        let probe = Datagram {
+            seq: 42,
+            deadline_ms: 0,
+            class: 0,
+            retransmit: false,
+            probe: true,
+            payload: 0x0102_0304_0506_0708u64.to_be_bytes().to_vec(),
+        };
+        let decoded = Datagram::decode(&probe.encode()).unwrap();
+        assert_eq!(decoded, probe);
+        assert!(decoded.probe);
+        assert!(!decoded.retransmit);
+        // Both flags can ride at once and stay independent.
+        let both = Datagram {
+            retransmit: true,
+            ..probe
+        };
+        assert_eq!(Datagram::decode(&both.encode()).unwrap(), both);
     }
 
     #[test]

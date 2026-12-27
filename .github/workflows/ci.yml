@@ -12,3 +12,21 @@ jobs:
         run: cargo fmt --manifest-path crates/Cargo.toml --all -- --check
       - name: Test workspace
         run: cargo test --manifest-path crates/Cargo.toml --workspace --locked
+      - name: Smoke neartc-probe on loopback
+        run: |
+          set -euo pipefail
+          probe() {
+            cargo run --manifest-path crates/Cargo.toml --locked --quiet \
+              -p nearrtc-netlab --bin neartc-probe -- "$@"
+          }
+          # Clean loopback: every probe answered, path healthy, exit 0.
+          out=$(probe --count 200 --interval-ms 20)
+          echo "$out"
+          echo "$out" | grep -Eq '^sent=200 replies=(19[89]|200) .*state=healthy'
+          # A path that never answers must fail stale within stale_after_ms.
+          if out=$(probe --count 200 --interval-ms 20 --drop-all); then
+            echo "neartc-probe --drop-all must fail, got: $out"
+            exit 1
+          fi
+          echo "$out"
+          echo "$out" | grep -Eq '^sent=[0-9]+ replies=0 .*state=failed reason=sample_stale_failed'

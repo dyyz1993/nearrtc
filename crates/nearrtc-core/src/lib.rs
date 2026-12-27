@@ -8,7 +8,7 @@ pub use reliability::{
 };
 pub use session::{Direction, ModelError, SessionId, SessionPaths, MAX_RELAY_PATHS};
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct PathId(pub u16);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PathKind {

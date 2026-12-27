@@ -33,6 +33,9 @@
 //!   arrive in time, abandon (and count) everything else.
 //! - [`udp_path`]: a localhost UDP packet path that sequences, reorders
 //!   and retransmits real datagrams through the reliability layer.
+//! - [`probe_path`]: a real loopback UDP probe/echo path driven by the
+//!   deterministic probe scheduler and estimator of `nearrtc-scheduler`,
+//!   with a CLI (`neartc-probe`).
 //! - [`json`]: the minimal strict JSON reader/writer they all share.
 
 pub mod bench;
@@ -42,6 +45,7 @@ pub mod fixtures;
 pub mod json;
 pub mod manifest;
 pub mod matrix;
+pub mod probe_path;
 pub mod replay;
 pub mod report;
 pub mod run;
@@ -74,6 +78,10 @@ pub use matrix::{
     ASYMMETRIC_RATE_BPS, BURST_BAD_LOSS_PPM, BURST_GOOD_LOSS_PPM, BURST_P_BAD_TO_GOOD_PPM,
     BURST_P_GOOD_TO_BAD_PPM, PROFILE_STEP_AT_MS, SCHEDULER_MODES,
 };
+pub use probe_path::{
+    path_state_str, run_probe, run_probe_against, EchoServer, ProbeRunConfig, ProbeRunReport,
+    PROBE_PATH,
+};
 pub use replay::{Replay, ReplayError};
 pub use report::{
     escape_html, summarize_events, summarize_jsonl, Summary, SummaryError, SUMMARY_SCHEMA_VERSION,
@@ -88,7 +96,7 @@ pub use stats::{
     aggregate, confidence_interval, format_stat, metric_stats, metric_values, percentile,
     summaries_from_dir, MetricStats, StatsError, StatsReport, STATS_SCHEMA_VERSION, Z_95,
 };
-pub use udp_path::{run_localhost, Datagram, UdpPathReport};
+pub use udp_path::{run_localhost, Datagram, UdpPathReport, FLAG_PROBE, FLAG_RETRANSMIT};
 pub use workload::{
     load_workloads, spec_by_id, workloads_path, ConstantRate, IdleToBurst, ScreenScroll,
     TickTraffic, VariableBitrate, WorkloadError, WorkloadGenerator, WorkloadMask, WorkloadPacket,
