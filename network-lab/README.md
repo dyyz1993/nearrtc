@@ -78,6 +78,7 @@ running it, e.g. `lab.sh --print apply N07`.
 | `lib.sh` | shared guards, naming, the N00-N07 table |
 | `../turn/relay-fallback.sh` | local coturn, relay-only Chromium ICE, measured userspace impairment |
 | `run_measured_profiles.py` | measure N00–N04 and N06 RTT/loss on the userspace UDP path |
+| `run_migration_lab.py` | Direct outage on loopback: every class migrates to the Relay and returns after hysteresis |
 
 ## RTT convention
 

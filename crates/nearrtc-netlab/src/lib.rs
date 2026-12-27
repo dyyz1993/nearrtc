@@ -35,7 +35,11 @@
 //!   and retransmits real datagrams through the reliability layer.
 //! - [`probe_path`]: a real loopback UDP probe/echo path driven by the
 //!   deterministic probe scheduler and estimator of `nearrtc-scheduler`,
-//!   with a CLI (`neartc-probe`).
+//!   with a CLI (`neartc-probe`); [`probe_path::run_probe_pair`] probes a
+//!   Direct and a Relay endpoint at once and reports the health
+//!   transitions and per-class migrations the direct-first policy
+//!   produces, the live counterpart of the simulator's migration list
+//!   (CLI: `neartc-migrate`).
 //! - [`json`]: the minimal strict JSON reader/writer they all share.
 
 pub mod bench;
@@ -79,8 +83,9 @@ pub use matrix::{
     BURST_P_GOOD_TO_BAD_PPM, PROFILE_STEP_AT_MS, SCHEDULER_MODES,
 };
 pub use probe_path::{
-    path_state_str, run_probe, run_probe_against, EchoServer, ProbeRunConfig, ProbeRunReport,
-    PROBE_PATH,
+    path_state_str, run_probe, run_probe_against, run_probe_pair, EchoServer, PairPathStats,
+    PairProbeConfig, PairProbeReport, PathProber, ProbeImpairment, ProbeRunConfig, ProbeRunReport,
+    MIGRATE_DIRECT_PATH, MIGRATE_RELAY_PATH, PROBE_PATH,
 };
 pub use replay::{Replay, ReplayError};
 pub use report::{

@@ -90,6 +90,9 @@ pub fn summarize_events(events: &[Event]) -> Summary {
                 bump_path(&mut summary.decisions_by_path, event.path);
                 bump_str(&mut summary.decisions_by_reason, event.reason.as_deref());
             }
+            // Migrations are counted in `events_by_kind` only; their
+            // per-class breakdown stays in the event stream itself.
+            EventKind::Migration => {}
             EventKind::PacketDroppedNoPath => {
                 bump_class(&mut summary.drops_by_class, event.traffic_class);
                 bump_str(&mut summary.drops_by_reason, event.reason.as_deref());
@@ -954,9 +957,9 @@ mod tests {
     }
 
     #[test]
-    fn summary_schema_version_is_one() {
+    fn summary_stays_v1_while_events_are_v2() {
         assert_eq!(SUMMARY_SCHEMA_VERSION, 1);
-        assert_eq!(EVENT_SCHEMA_VERSION, 1);
+        assert_eq!(EVENT_SCHEMA_VERSION, 2, "the event schema moved to v2");
     }
 
     #[test]

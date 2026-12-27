@@ -264,7 +264,9 @@ pub fn cell_events(
     for sim_event in &report.events {
         let class = match &sim_event.kind {
             SimEventKind::Schedule(_, class) | SimEventKind::NoPath(class, _) => Some(*class),
-            SimEventKind::Transition(_) => None,
+            // Transitions and migrations are control-plane events, not
+            // traffic: the workload mask never filters them out.
+            SimEventKind::Transition(_) | SimEventKind::Migration(_) => None,
         };
         if let (Some(mask), Some(class)) = (workload, class) {
             // No workload traffic for this tick and class: no packet was

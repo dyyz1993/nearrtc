@@ -4,6 +4,12 @@
 Applies delay, jitter, random loss and a token-bucket rate cap to real
 datagrams. Used when the kernel has no sch_netem. The same process can
 echo packets back so a client can measure the impaired path RTT.
+
+A deterministic total-outage window can be configured with
+--outage-at-ms / --outage-ms (milliseconds since proxy start): every
+datagram arriving inside the window is dropped, and delayed datagrams
+whose release would fall inside the window are dropped too. That models
+a link going down and coming back, which loss/jitter alone do not.
 """
 from __future__ import annotations
 
@@ -49,6 +55,10 @@ def main() -> int:
     parser.add_argument("--jitter-ms", type=float, default=0.0)
     parser.add_argument("--loss", type=float, default=0.0, help="random loss probability 0..1")
     parser.add_argument("--rate-bps", type=int, default=0, help="0 means unlimited")
+    parser.add_argument("--outage-at-ms", type=float, default=0.0,
+                        help="start of the total-outage window, ms since start")
+    parser.add_argument("--outage-ms", type=float, default=0.0,
+                        help="length of the total-outage window in ms (0 disables)")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--seconds", type=float, default=0.0, help="0 runs until SIGTERM")
     args = parser.parse_args()
@@ -56,6 +66,8 @@ def main() -> int:
         parser.error("need --echo or --forward")
     if args.echo and args.forward:
         parser.error("use either --echo or --forward")
+    if args.outage_ms > 0 and args.outage_at_ms < 0:
+        parser.error("--outage-at-ms must not be negative")
 
     rng = random.Random(args.seed)
     listen = parse_hostport(args.listen)
@@ -74,12 +86,23 @@ def main() -> int:
     delayed: list[tuple[float, int, bytes, tuple[str, int], str]] = []
     seq = 0
     client = None
-    deadline = time.monotonic() + args.seconds if args.seconds > 0 else None
+    started = time.monotonic()
+    deadline = started + args.seconds if args.seconds > 0 else None
     dropped = 0
+    outage_dropped = 0
     forwarded = 0
 
+    def in_outage() -> bool:
+        if args.outage_ms <= 0:
+            return False
+        now_ms = (time.monotonic() - started) * 1000.0
+        return args.outage_at_ms <= now_ms < args.outage_at_ms + args.outage_ms
+
     def schedule(payload: bytes, addr: tuple[str, int], direction: str) -> None:
-        nonlocal seq, dropped
+        nonlocal seq, dropped, outage_dropped
+        if in_outage():
+            outage_dropped += 1
+            return
         if args.loss > 0 and rng.random() < args.loss:
             dropped += 1
             return
@@ -95,9 +118,17 @@ def main() -> int:
         )
 
     def flush() -> None:
-        nonlocal forwarded
-        now = time.monotonic()
-        while delayed and delayed[0][0] <= now:
+        nonlocal forwarded, outage_dropped
+        while delayed:
+            if in_outage():
+                # The link is down: due datagrams are dropped, not held.
+                while delayed and delayed[0][0] <= time.monotonic():
+                    heapq.heappop(delayed)
+                    outage_dropped += 1
+                return
+            now = time.monotonic()
+            if delayed[0][0] > now:
+                return
             _, _, payload, addr, direction = heapq.heappop(delayed)
             if direction == "echo":
                 sock.sendto(payload, addr)
@@ -132,7 +163,11 @@ def main() -> int:
         sock.close()
         if upstream:
             upstream.close()
-    print(f"impair-proxy forwarded={forwarded} dropped={dropped}", flush=True)
+    print(
+        f"impair-proxy forwarded={forwarded} dropped={dropped} "
+        f"outage_dropped={outage_dropped}",
+        flush=True,
+    )
     return 0
 
 
