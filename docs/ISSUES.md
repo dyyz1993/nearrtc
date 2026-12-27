@@ -60,3 +60,5 @@ Suggested labels: p0, p1, architecture, network-lab, multipath, interop, rattle,
     `json.rs` caps input bytes, nesting, string length, container entries and total values with typed offset errors; `tests/json_fuzz.rs` runs a deterministic fuzz suite in CI across several seeds.
 29. [x] Threat model and dependency license inventory.
     `docs/SECURITY.md` records the trust model, replay/ordering threats, resource caps, explicit non-goals and the dependency inventory.
+30. [x] Authenticated relay sessions.
+    `crates/nearrtc-core/src/relay.rs` models the relay lease (`RelayAuth`: unauthenticated/authenticated/rejected/expired against an injected clock) and `crates/nearrtc-scheduler/src/relay_gate.rs` gates `DirectFirstPolicy` so only live leases are selectable, fail-closed. No crypto in `crates/`: credentials are minted in the lab, where `network-lab/turn/relay-auth.sh` runs coturn with TURN REST API time-limited credentials (openssl HMAC-SHA1) and requires a valid credential to open a relay DataChannel while 401, expired and tampered credentials fail ICE within 8 s (`run-auth/auth-result.json`).

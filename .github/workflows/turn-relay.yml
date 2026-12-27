@@ -39,3 +39,28 @@ jobs:
           name: turn-relay-result
           path: network-lab/turn/run/
           if-no-files-found: warn
+
+  relay-auth:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Google Chrome
+        run: |
+          wget -qO- https://dl.google.com/linux/linux_signing_key.pub | sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/google-chrome.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" | sudo tee /etc/apt/sources.list.d/google-chrome.list
+          sudo apt-get update
+          sudo apt-get install -y google-chrome-stable coturn
+          sudo systemctl stop coturn.service || true
+          sudo systemctl disable coturn.service || true
+      - name: Authenticated relay through local coturn (TURN REST credentials)
+        run: bash network-lab/turn/relay-auth.sh
+      - name: Upload auth result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: turn-auth-result
+          path: network-lab/turn/run-auth/auth-result.json
+          if-no-files-found: warn

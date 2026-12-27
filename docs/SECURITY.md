@@ -48,6 +48,35 @@ Where sequencing and dedup apply:
   document as its own scope; joining runs is an explicit operator action,
   not an automatic merge.
 
+## Relay authentication model
+
+Relay use is gated by a lease, not by the network. The state machine is
+`RelayAuth` in `crates/nearrtc-core/src/relay.rs`; `RelayGate`
+(`crates/nearrtc-scheduler/src/relay_gate.rs`) holds one lease per relay
+path and removes non-live relays from the candidate set before
+`DirectFirstPolicy` ranks what is left, so a relay with dead credentials
+can never be selected and cannot influence the ranking of the others.
+Direct paths are never gated.
+
+Deliberate boundary: the crates validate lease state only — expiry
+comparisons against an injected `now_ms`, monotonic-clock checks, and
+state transitions. No key material, HMAC, nonce or crypto lives in
+`crates/`; credentials are minted outside the workspace (coturn, the
+browser and the `openssl` CLI in the lab). The lab counterpart is
+`network-lab/turn/relay-auth.sh`, which proves end to end that coturn's
+TURN REST API credentials (username = expiry, password =
+`base64(HMAC-SHA1(secret, username))`) are enforced: a valid credential
+opens a relay DataChannel, while a 401'd username, an expired timestamp and
+a tampered password each fail ICE within the 8 s budget, with the server's
+own log recording the 401s. A lease that expires is excluded immediately
+even before the machine is polled again, so an unticked clock cannot keep
+a dead relay eligible.
+
+What this model does not claim: it cannot detect a replayed-but-unexpired
+credential, it does not authenticate peers to each other, and the lease
+state is only as honest as the process feeding `authenticate`/`reject`
+into it.
+
 ## Resource exhaustion
 
 All limits live as public constants in
@@ -93,9 +122,13 @@ Design points:
 
 ## Explicitly not covered yet
 
-- **Authentication** — nothing authenticates peers, relays or the
-  provenance of fixture/event files. Whoever can write a file the lab
-  reads controls its content, within the limits above.
+- **Peer and file-provenance authentication** — relay *leases* are now
+  modeled (see "Relay authentication model"), but nothing authenticates
+  peers to each other, and nothing authenticates the provenance of
+  fixture/event files. Whoever can write a file the lab reads controls its
+  content, within the limits above. The lab's TURN shared secret is a
+  local test value; the browser-to-relay hop is authenticated but the
+  metadata plane still trusts its filesystem inputs.
 - **Encryption** — metadata is written in plaintext JSON; there is no
   at-rest or in-transit confidentiality.
 - **Replay protection on the wire** — sequence numbers exist to make the
