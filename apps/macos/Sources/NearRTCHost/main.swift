@@ -1,0 +1,102 @@
+import AppKit
+import NearRTCWires
+
+// NearRTCHost — the macOS end of the vertical slice: capture + VideoToolbox
+// encode on this machine, the NearRTC sender behind the Python supervisor,
+// keyboard / mouse injection for the viewer, and a probe target window.
+//
+//   NearRTCHost --lab <network-lab/video> --key-file ~/.nearrtc-pair.key \
+//                --directory <ip:port> --local <ip:port> [--input-port 45790]
+//                [--kbps 8000] [--fps 30] [--width 1920] [--animate] [--no-probe-window]
+
+let options = Options(Array(CommandLine.arguments.dropFirst()))
+
+func fail(_ text: String) -> Never {
+    log("NearRTCHost: \(text)")
+    exit(2)
+}
+
+func parsed() throws -> (directory: String, local: String, keyHex: String, lab: String, python: String) {
+    let directory = try options.required("directory")
+    let local = try options.required("local")
+    _ = try splitAddress(directory)
+    _ = try splitAddress(local)
+    let keyFile = try options.required("key-file")
+    let keyHex = try String(contentsOfFile: keyFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard keyHex.count == 64, keyHex.allSatisfy(\.isHexDigit) else { throw Failure("key file must hold 64 hex characters") }
+    return (directory, local, keyHex, try options.required("lab"), options.string("python") ?? "python3")
+}
+
+let settings: (directory: String, local: String, keyHex: String, lab: String, python: String)
+do {
+    settings = try parsed()
+} catch {
+    fail("\(error)")
+}
+
+final class HostDelegate: NSObject, NSApplicationDelegate {
+    private let encoder = CaptureEncoder()
+    private let input = InputServer()
+    private var supervisor: Supervisor?
+    private var probe: NSWindow?
+    private var stats: Timer?
+    private var frames = 0
+    private var bytes = 0
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if options.string("probe-window") != "never" {
+            probe = makeProbeWindow(animate: options.flags.contains("animate"))
+        }
+        do {
+            let supervisor = try Supervisor(
+                python: settings.python,
+                script: settings.lab + "/resumption.py",
+                directory: settings.directory, local: settings.local, keyHex: settings.keyHex
+            )
+            supervisor.onKeyframeRequest = { [weak self] in self?.encoder.forceKeyframe = true }
+            supervisor.onExit = { status in log("supervisor exited \(status)") }
+            try supervisor.start()
+            self.supervisor = supervisor
+            encoder.onFrame = { [weak self] unit, key in
+                guard let self else { return }
+                self.supervisor?.send(key: key, unit)
+                self.frames += 1
+                self.bytes += unit.count
+            }
+            try input.start(port: UInt16(options.int("input-port", 45790)))
+            Task {
+                do {
+                    try await self.encoder.start(
+                        width: options.int("width", 1920), fps: options.int("fps", 30), kbps: options.int("kbps", 8000)
+                    )
+                    self.input.screenSize = { (self.encoder.width, self.encoder.height) }
+                } catch {
+                    log("capture failed: \(error) — is Screen Recording allowed for this executable?")
+                    exit(3)
+                }
+            }
+        } catch {
+            fail("\(error)")
+        }
+        stats = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            log(String(format: "host-stats frames=%d kbps=%.0f sent=%d injected=%d", self.frames, Double(self.bytes) * 8 / 1000 / 2, self.supervisor?.sentFrames ?? 0, self.input.injected))
+            self.frames = 0
+            self.bytes = 0
+        }
+        signal(SIGINT) { _ in exit(0) }
+        signal(SIGTERM) { _ in exit(0) }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        stats?.invalidate()
+        supervisor?.stop()
+        input.stop()
+    }
+}
+
+let app = NSApplication.shared
+let delegate = HostDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()

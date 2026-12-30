@@ -1,9 +1,25 @@
 import asyncio
+import io
 import os
 import socket
+import struct
+import sys
 import unittest
 
-from resumption import ENTRY, TTL, Directory, Endpoint, query
+from resumption import (
+    ENTRY,
+    KEYFRAME,
+    LIMIT,
+    RECORD,
+    TTL,
+    Directory,
+    Endpoint,
+    query,
+    read_record,
+    stream_records,
+    write_record,
+)
+from video import BINARY
 
 
 def entry(role, host=1, boot=b"A"):
@@ -97,3 +113,133 @@ class QueryTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(old, ("127.0.0.3", 10003))
                 epochs.update([first, last])
         self.assertEqual(len(epochs), 4)
+
+
+class RecordTests(unittest.IsolatedAsyncioTestCase):
+    def test_record_roundtrip_and_truncation(self):
+        out = io.BytesIO()
+        write_record(out, True, b"idr")
+        write_record(out, False, b"delta")
+        data = out.getvalue()
+        self.assertEqual(RECORD.unpack_from(data), (3, KEYFRAME))
+        stream = io.BytesIO(data)
+        self.assertEqual(read_record(stream), (True, b"idr"))
+        self.assertEqual(read_record(stream), (False, b"delta"))
+        self.assertIsNone(read_record(stream))
+        with self.assertRaises(ValueError):
+            read_record(io.BytesIO(data[:3]))  # truncated header
+        with self.assertRaises(ValueError):
+            read_record(io.BytesIO(RECORD.pack(0, 0)))  # empty unit
+        short = io.BytesIO(data + RECORD.pack(9, 0) + b"ab")  # header promises 9 bytes, 2 follow
+        read_record(short)
+        read_record(short)
+        with self.assertRaises(ValueError):
+            read_record(short)
+
+    async def test_records_become_frames_and_idr_requests_reach_stdout(self):
+        class Fake:
+            def __init__(self):
+                self.frames = []
+
+            async def send(self, index, key, data):
+                self.frames.append((index, key, data))
+                return True
+
+        endpoint, out = Fake(), io.BytesIO()
+        refresh = asyncio.Event()
+        refresh.set()  # a request the receiver made before the first record
+        source = io.BytesIO()
+        for key, unit in ((True, b"idr"), (False, b"p"), (False, b"q")):
+            write_record(source, key, unit)
+        source.seek(0)
+        await stream_records(
+            endpoint, source, out, refresh, asyncio.get_running_loop().create_future()
+        )
+        self.assertEqual(endpoint.frames, [(0, True, b"idr"), (1, False, b"p"), (2, False, b"q")])
+        self.assertEqual(out.getvalue(), b"K\n")
+        self.assertFalse(refresh.is_set())
+
+    async def test_worker_failure_stops_the_pump(self):
+        class Fake:
+            async def send(self, index, key, data):
+                return True
+
+        worker = asyncio.get_running_loop().create_future()
+        worker.set_exception(OSError("media_exited"))
+        source = io.BytesIO()
+        write_record(source, True, b"idr")
+        with self.assertRaises(OSError):
+            await stream_records(Fake(), source, io.BytesIO(), asyncio.Event(), worker)
+
+
+@unittest.skipUnless(BINARY.exists(), "release worker not built")
+class RecordLoopbackTests(unittest.IsolatedAsyncioTestCase):
+    async def test_records_cross_the_real_transport(self):
+        """Opaque access units in app records: every frame after the first IDR
+        that follows the pairing arrives, in order, with its keyframe bit."""
+        key = os.urandom(32).hex()
+        directory = Directory(bytes.fromhex(key))
+        server = await asyncio.start_server(directory.handle, "127.0.0.1", 0)
+        async with server:
+            at = server.sockets[0].getsockname()
+            env = {**os.environ, "NEARRTC_PAIR_KEY": key}
+
+            def port():
+                with socket.socket() as probe:
+                    probe.bind(("127.0.0.1", 0))
+                    return probe.getsockname()[1]
+
+            local = [port(), port()]
+            while local[0] == local[1]:
+                local[1] = port()
+            viewer = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-B",
+                "resumption.py",
+                "viewer",
+                f"127.0.0.1:{at[1]}",
+                "--local",
+                f"127.0.0.1:{local[0]}",
+                "--records",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                env=env,
+            )
+            sender = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-B",
+                "resumption.py",
+                "sender",
+                f"127.0.0.1:{at[1]}",
+                "--local",
+                f"127.0.0.1:{local[1]}",
+                "--avcc",
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+                env=env,
+            )
+            frames = [
+                (index % 7 == 0, struct.pack("!I", index) + os.urandom(1 + index % 5 * 700))
+                for index in range(400)
+            ]
+            try:
+                for is_key, unit in frames:
+                    sender.stdin.write(RECORD.pack(len(unit), KEYFRAME if is_key else 0) + unit)
+                await sender.stdin.drain()
+                received = []
+                async with asyncio.timeout(20):
+                    while len(received) < len(frames):
+                        record = await asyncio.to_thread(read_record, viewer.stdout)
+                        self.assertIsNotNone(record)
+                        received.append(record)
+            finally:
+                for proc in (sender, viewer):
+                    proc.kill()
+                await asyncio.gather(sender.wait(), viewer.wait())
+            first = struct.unpack("!I", received[0][1][:4])[0]
+            self.assertTrue(received[0][0])
+            self.assertLess(first, 21)
+            for offset, (is_key, unit) in enumerate(received):
+                self.assertEqual(unit, frames[first + offset][1])
+                self.assertEqual(is_key, frames[first + offset][0])
