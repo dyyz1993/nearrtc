@@ -98,6 +98,17 @@ class Channel:
             self.pending.clear()
 
 
+def trace_start(endpoint, role):
+    """Log the peer address the directory hands to a worker when it starts."""
+    original = endpoint.start
+
+    async def start(epoch, peer):
+        print(f"{mono() / 1000:.3f} {role} start peer={peer[0]}:{peer[1]}", file=sys.stderr, flush=True)
+        await original(epoch, peer)
+
+    endpoint.start = start
+
+
 async def connect(addr):
     reader, writer = await asyncio.open_connection(*addr, limit=LIMIT)
     return await Channel(reader, writer).start()

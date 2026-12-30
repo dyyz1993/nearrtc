@@ -37,7 +37,7 @@ from playwright.async_api import async_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from bench_channel import LIMIT, Channel, ChannelError, mono, on_probe  # noqa: E402
+from bench_channel import LIMIT, Channel, ChannelError, mono, on_probe, trace_start  # noqa: E402
 from mobility import HERE, configure_turn, shutdown  # noqa: E402
 from resumption import ENTRY, Directory, Endpoint  # noqa: E402
 from settle_bench import PauseTrial  # noqa: E402
@@ -179,9 +179,13 @@ class Trial:
     def log(self, name):
         self.events.append([mono() / 1000, name])
 
+    def trace(self, message):
+        print(f"{mono() / 1000:.3f} viewer[{self.name}] {message}", file=sys.stderr, flush=True)
+
     async def open(self, channel):
         self.channel = channel
         stack = self.stack
+        self.trace("hello: turn")
         turn, credential = await turn_server(stack, self.opts.bind, self.opts.peer)
         desktop = PauseTrial(
             self.opts.source,
@@ -209,8 +213,10 @@ class Trial:
                 on_frame=self.show,
                 event=lambda name: self.log("rx " + name),
             )
+            trace_start(self.rx, "rx")
             self.job = asyncio.create_task(self.rx.run())
             stack.callback(self.job.cancel)
+            self.trace(f"relay {self.relay.address} forwarder {self.directory.forwarder} rx {rx}")
 
         async def route(r):
             u = urlsplit(r.request.url).path
@@ -220,15 +226,19 @@ class Trial:
                 return await r.fulfill(path=self.opts.tailremote / "web" / u[1:])
             if u == "/api/offer" and self.kind == "tail":
                 self.offers.append(mono() / 1000)
+                self.trace(f"offer #{len(self.offers)} -> sender")
                 try:
                     reply = await self.channel.request("offer", sdp=r.request.post_data_json["sdp"])
-                except ChannelError as exc:
+                except (ChannelError, asyncio.TimeoutError) as exc:
+                    self.trace(f"offer #{len(self.offers)} failed: {exc!r}")
                     return await r.fulfill(status=503, json={"error": str(exc)})
+                self.trace(f"offer #{len(self.offers)} answered")
                 return await r.fulfill(json={"sdp": reply["sdp"], "sessionID": str(len(self.offers))})
             if r.request.method == "DELETE":
                 return await r.fulfill(json={})
             await r.abort()
 
+        self.trace("browser")
         self.browser = await self.pw.chromium.launch(
             executable_path=shutil.which("chromium"), headless=True
         )
@@ -253,6 +263,7 @@ class Trial:
             await new.evaluate("document.querySelector('#screen').hidden=true")
             await asyncio.wait_for(self.rx.ready.wait(), 30)
         self.log("browser_ready")
+        self.trace("ready")
 
     async def show(self, index, key, payload):
         self.received.append([mono() / 1000, index])
@@ -267,12 +278,15 @@ class Trial:
         self.epoch = {"wall": time.time() * 1000, "mono": self.start}
 
     async def collect(self):
+        self.trace("stop: collecting")
         captures = {}
-        for slot, index, png in await self.page.evaluate("window.desktopPNGs()"):
+        pngs = await asyncio.wait_for(self.page.evaluate("window.desktopPNGs()"), 45)
+        for slot, index, png in pngs:
             captures[str(slot)] = index
             (self.out / f"{self.name}.{slot}.png").write_bytes(base64.b64decode(png))
         (self.out / f"{self.name}.h264").write_bytes(self.stream)
-        data = await self.page.evaluate("window.log")
+        data = await asyncio.wait_for(self.page.evaluate("window.log"), 45)
+        self.trace(f"stop: {len(data[self.kind])} pictures, {len(self.received)} received")
         invalid = data["errors"][:2] + self.page_errors[:2] if data["errors"] or self.page_errors else []
         return {
             "invalid": invalid if invalid or not data[self.kind] else [],
@@ -284,7 +298,7 @@ class Trial:
             "received": self.received,
             "events": self.events,
             "offers": self.offers,
-            "stats": data["stats"],
+            "stats": [data["stats"]],
             "pixels": data[self.kind],
             "states": data["states"],
             "errors": data["errors"] + self.page_errors,

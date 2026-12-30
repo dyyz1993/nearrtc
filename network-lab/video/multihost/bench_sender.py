@@ -26,7 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from bench_channel import connect, mono, probe_forever  # noqa: E402
+from bench_channel import connect, mono, probe_forever, trace_start  # noqa: E402
 from merge_bench import merge  # noqa: E402
 from focus_tail import build_encoder  # noqa: E402
 from mobility import build  # noqa: E402
@@ -119,6 +119,7 @@ async def run(opts, tmp):
                 else None,
                 event=lambda message: log("tx " + message),
             )
+            trace_start(tx, "tx")
             job = asyncio.create_task(tx.run())
             stack.callback(job.cancel)
         else:
@@ -135,6 +136,8 @@ async def run(opts, tmp):
                 offers.append(mono() / 1000)
                 sdp = re.sub(r"(?m)^a=candidate:.*\r?\n", "", msg["sdp"]).encode()
                 local, answer = await host_process.answer(sdp)
+                print(f"offer #{len(offers)}: host port {local}, candidates "
+                      f"{[l for l in answer.splitlines() if l.startswith('a=candidate')]}", file=sys.stderr, flush=True)
                 if local <= 0:
                     return {"error": "offer rejected"}
                 answer = re.sub(
