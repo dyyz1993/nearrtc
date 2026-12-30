@@ -118,8 +118,12 @@ class MergeTests(unittest.TestCase):
     def test_shaped_halves_report_both_directions_and_the_drops(self):
         sender, viewer = self.fixture()
         counts = lambda lost, overflow: {"in": 100, "out": 90, "lost": lost, "overflow": overflow, "bits": 1}
-        sender["shaper"] = {"shape": "delay=155,loss=1,queue=400,rate=500", "host_to_viewer": counts(7, 3)}
-        viewer["shaper"] = {"shape": "delay=155,loss=1,queue=400,rate=500", "viewer_to_host": counts(1, 0)}
+        sender["shaper"] = {
+            "shape": "delay=155,loss=1,queue=400,rate=500",
+            "host_to_viewer": counts(7, 3),
+            "viewer_to_host": counts(1, 0),
+        }
+        viewer["shaper"] = {"shape": "delay=155,loss=1,queue=400,rate=500", "viewer_to_host": None}
         result = merge(sender, viewer)
         self.assertEqual(result["shaper"]["host_to_viewer"]["lost"], 7)
         self.assertEqual(result["shaper"]["viewer_to_host"]["overflow"], 0)

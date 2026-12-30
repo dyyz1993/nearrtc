@@ -97,10 +97,10 @@ def merge(sender, viewer):
                 (iface["rx"][1] - iface["rx"][0], iface["pre"][1]),
             )
         ]
-    # A shaped trial records both directions' counters; unshaped halves predate the key.
+    # Both directions are counted by the sender's forwarder; the viewer's half only echoes the shape.
     host, view = sender.get("shaper") or {}, viewer.get("shaper") or {}
     shape = host.get("shape") or view.get("shape")
-    a_to_b, b_to_a = host.get("host_to_viewer"), view.get("viewer_to_host")
+    a_to_b, b_to_a = host.get("host_to_viewer"), host.get("viewer_to_host")
 
     def dropped(counts):
         return sum(counts.get(key, 0) for key in ("lost", "overflow")) if counts else 0
