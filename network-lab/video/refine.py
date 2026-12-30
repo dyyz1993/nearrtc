@@ -17,10 +17,17 @@ class Refinement:
         replay=False,
         latest=False,
         refill_kbps=135,
+        fast_cap_kbps=4500,
     ):
         if not 1 <= refill_kbps <= 135:
             raise ValueError("refill rate must be 1..135 kbps")
+        if not 245 <= fast_cap_kbps <= 4500:
+            raise ValueError("fast cap must be 245..4500 kbps")
         self.refill_kbps = refill_kbps
+        # Ceiling on the recovered (fast) rate: a link that delivers bursts
+        # reads as fast, and 45% of that burst rate may still exceed what the
+        # uplink sustains. Pacing follows at 4/3 of the cap.
+        self.fast_cap_kbps = fast_cap_kbps
         self.latest = latest
         replay = replay or latest
         self.quick = quick or replay
@@ -104,7 +111,7 @@ class Refinement:
         self.poll()
         self.sent = self.extra = 0
         self.busy_until = 0
-        rate = min(4500, int(self.capacity * 0.45)) if self.fast else self.base_rate
+        rate = min(self.fast_cap_kbps, int(self.capacity * 0.45)) if self.fast else self.base_rate
         if not self.fast and tick:
             rate = self.motion_rate
         self.configure(codec, tick, "recovered" if self.fast else "motion", rate, rate * 4 // 5)
@@ -198,7 +205,7 @@ class Refinement:
         # after silence. Motion always cancels pending idle work.
         if self.sent > 1:
             self.extra += length
-        rate = min(self.capacity, 6000 if self.fast else 500)
+        rate = min(self.capacity, self.fast_cap_kbps * 4 // 3 if self.fast else 500)
         delay = (length * 1.4 + 350) * 8 / (rate * 1000)
         if self.sent == 1:
             self.finish = now + delay
