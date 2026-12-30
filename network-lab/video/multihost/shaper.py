@@ -25,7 +25,7 @@ class Socket(asyncio.DatagramProtocol):
 class Shape:
     """delay ms one way, loss percent per datagram, rate kbit/s cap, queue ms of backlog."""
 
-    def __init__(self, delay_ms=0.0, loss=0.0, rate_kbps=None, queue_ms=230.0, seed=0):
+    def __init__(self, delay_ms=0.0, loss=0.0, rate_kbps=None, queue_ms=230.0, seed=0, phases=()):
         self.delay_ms, self.loss, self.rate_kbps, self.queue_ms, self.seed = (
             delay_ms,
             loss,
@@ -33,44 +33,106 @@ class Shape:
             queue_ms,
             seed,
         )
+        # (seconds after arm(), overrides): "rate=3000+at5:rate=500+at8:rate=0"
+        # narrows the path at 5 s and blacks it out from 8 s.
+        self.phases = list(phases)
+        self.t0 = None
 
     @classmethod
     def parse(cls, text, seed=0):
+        base, *later = (part.strip() for part in text.split("+"))
         fields = {"delay": 0.0, "loss": 0.0, "rate": None, "queue": 230.0}
-        for item in filter(None, (part.strip() for part in text.split(","))):
-            key, _, value = item.partition("=")
-            if key not in fields or not value:
-                raise ValueError(f"bad shape item: {item!r}")
-            fields[key] = None if key == "rate" and value in ("none", "0") else float(value)
-        shape = cls(fields["delay"], fields["loss"], fields["rate"], fields["queue"], seed)
+        cls._items(base or "", fields)
+        phases = []
+        previous = -1.0
+        for part in later:
+            head, _, body = part.partition(":")
+            if not head.startswith("at") or not body:
+                raise ValueError(f"bad shape phase: {part!r}")
+            start = float(head[2:])
+            if start <= previous:
+                raise ValueError(f"shape phases must move forward: {part!r}")
+            previous = start
+            over = {"delay": None, "loss": None, "rate": None}
+            cls._items(body, over, allow_empty_rate=False)
+            if all(value is None for value in over.values()):
+                raise ValueError(f"empty shape phase: {part!r}")
+            phases.append((start, over))
+        shape = cls(fields["delay"], fields["loss"], fields["rate"], fields["queue"], seed, phases)
         if shape.delay_ms < 0 or not 0 <= shape.loss <= 100 or shape.queue_ms <= 0:
             raise ValueError(f"bad shape: {text!r}")
         if shape.rate_kbps is not None and shape.rate_kbps <= 0:
             raise ValueError(f"bad shape: {text!r}")
+        for _, over in phases:
+            if (over["delay"] is not None and over["delay"] < 0) or (
+                over["loss"] is not None and not 0 <= over["loss"] <= 100
+            ):
+                raise ValueError(f"bad shape phase: {text!r}")
         return shape
+
+    @staticmethod
+    def _items(text, fields, allow_empty_rate=True):
+        for item in filter(None, (part.strip() for part in text.split(","))):
+            key, _, value = item.partition("=")
+            if key not in fields or not value:
+                raise ValueError(f"bad shape item: {item!r}")
+            if key == "rate":
+                if value in ("none", "0"):
+                    # No cap in the base; a blackout inside a phase.
+                    fields[key] = None if allow_empty_rate else 0.0
+                else:
+                    fields[key] = float(value)
+            else:
+                fields[key] = float(value)
+
+    def arm(self, now):
+        """Start the phase clock; call when the trial starts."""
+        self.t0 = now
+
+    def at(self, now):
+        """Effective (delay seconds, loss %, rate kbit/s or None, blackout) at loop time now."""
+        delay, loss, rate = self.delay_ms, self.loss, self.rate_kbps
+        if self.t0 is not None:
+            elapsed = now - self.t0
+            for start, over in self.phases:
+                if elapsed >= start:
+                    delay = over["delay"] if over["delay"] is not None else delay
+                    loss = over["loss"] if over["loss"] is not None else loss
+                    rate = over["rate"] if over["rate"] is not None else rate
+        return delay / 1000, loss, (rate or None), rate == 0
 
     @property
     def shaped(self):
-        return bool(self.delay_ms or self.loss or self.rate_kbps)
+        return bool(self.delay_ms or self.loss or self.rate_kbps or self.phases)
 
     def __str__(self):
         text = f"delay={self.delay_ms:g},loss={self.loss:g},queue={self.queue_ms:g}"
-        return text + (f",rate={self.rate_kbps:g}" if self.rate_kbps else "")
+        text += f",rate={self.rate_kbps:g}" if self.rate_kbps else ""
+        for start, over in self.phases:
+            text += f" + at{start:g}:" + ",".join(
+                f"{key}={value:g}" for key, value in over.items() if value is not None
+            )
+        return text
 
     def tag(self):
-        """Short file-name suffix, e.g. d155-l1-r500."""
+        """Short file-name suffix, e.g. d155-l1-r500, plus -at5r500 per phase."""
         text = f"d{self.delay_ms:g}-l{self.loss:g}"
-        return text + (f"-r{self.rate_kbps:g}" if self.rate_kbps else "")
+        text += f"-r{self.rate_kbps:g}" if self.rate_kbps else ""
+        for start, over in self.phases:
+            text += f"-at{start:g}" + "".join(
+                f"{key[0]}{value:g}" for key, value in over.items() if value is not None
+            )
+        return text
 
 
 class Pacer:
     """Datagrams leave spaced by bits/rate after a fixed delay; loss is drawn per datagram."""
 
-    def __init__(self, shape, send):
+    def __init__(self, shape, send, seed=None):
         import random
 
         self.shape, self.send = shape, send
-        self.rng = random.Random(shape.seed)
+        self.rng = random.Random(shape.seed if seed is None else seed)
         self.queue = deque()  # (leave_at, data)
         self.due = 0.0  # pacer time of the last admission
         self.handle = None
@@ -79,6 +141,7 @@ class Pacer:
             "out": 0,
             "unsent": 0,
             "lost": 0,
+            "blackout": 0,
             "overflow": 0,
             "bits": 0,
             "peak_backlog_ms": 0.0,
@@ -88,10 +151,14 @@ class Pacer:
         loop = asyncio.get_running_loop()
         now = loop.time()
         self.counts["in"] += 1
-        if self.shape.loss and self.rng.random() * 100 < self.shape.loss:
+        delay, loss, rate_kbps, blackout = self.shape.at(now)
+        if blackout:
+            self.counts["blackout"] += 1
+            return
+        if loss and self.rng.random() * 100 < loss:
             self.counts["lost"] += 1
             return
-        if self.shape.rate_kbps:
+        if rate_kbps:
             # Check the backlog before admitting, or a dropped datagram would
             # still push the pacer further behind.
             backlog = (self.due - now) * 1000
@@ -100,11 +167,11 @@ class Pacer:
                 self.counts["overflow"] += 1
                 return
             bits = (len(data) + OVERHEAD) * 8
-            self.due = max(now, self.due) + bits / (self.shape.rate_kbps * 1000)
+            self.due = max(now, self.due) + bits / (rate_kbps * 1000)
         else:
             self.due = now
         self.counts["bits"] += (len(data) + OVERHEAD) * 8
-        self.queue.append((self.due + self.shape.delay_ms / 1000, data))
+        self.queue.append((self.due + delay, data))
         if self.handle is None:
             self.schedule(max(self.queue[0][0], now + 0.0005))
 
@@ -146,8 +213,8 @@ class Forwarder:
         self.host, self.dest = host, dest  # our worker's address, the viewer's relay
         self.transport = self.address = None
         self.out = Pacer(shape, self.to_viewer)  # host -> viewer
-        back = Shape(shape.delay_ms, shape.loss, shape.rate_kbps, shape.queue_ms, shape.seed + 1)
-        self.back = Pacer(back, self.to_host)  # viewer -> host
+        # Same shape and phase clock, its own loss draws.
+        self.back = Pacer(shape, self.to_host, seed=shape.seed + 1)  # viewer -> host
 
     async def bind(self):
         loop = asyncio.get_running_loop()

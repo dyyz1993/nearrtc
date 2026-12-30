@@ -24,6 +24,23 @@ class ShapeTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=text):
                 Shape.parse(text)
 
+    def test_phases_narrow_or_black_out_from_a_given_second(self):
+        shape = Shape.parse("delay=155,rate=3000+at5:rate=500+at8:rate=0", seed=2)
+        self.assertEqual(shape.phases, [(5.0, {"delay": None, "loss": None, "rate": 500.0}), (8.0, {"delay": None, "loss": None, "rate": 0.0})])
+        self.assertEqual(str(shape), "delay=155,loss=0,queue=230,rate=3000 + at5:rate=500 + at8:rate=0")
+        self.assertEqual(shape.tag(), "d155-l0-r3000-at5r500-at8r0")
+        self.assertEqual(Shape.parse(str(shape), seed=2).phases, shape.phases)
+        self.assertTrue(Shape.parse("+at1:loss=3").shaped)
+        # Unarmed: the base applies everywhere.
+        self.assertEqual(shape.at(1000.0), (0.155, 0.0, 3000.0, False))
+        shape.arm(100.0)
+        self.assertEqual(shape.at(104.9), (0.155, 0.0, 3000.0, False))
+        self.assertEqual(shape.at(105.0), (0.155, 0.0, 500.0, False))
+        self.assertEqual(shape.at(108.0), (0.155, 0.0, None, True))
+        for text in ("rate=500+at5:rate=100+at3:rate=1", "rate=500+at5:", "rate=500+5:rate=1", "+at1:loss=101"):
+            with self.assertRaises(ValueError, msg=text):
+                Shape.parse(text)
+
 
 class PacerTests(unittest.IsolatedAsyncioTestCase):
     async def test_rate_spaces_datagrams(self):
@@ -78,6 +95,25 @@ class PacerTests(unittest.IsolatedAsyncioTestCase):
         pacer.close()
         await wait(150)
 
+    async def test_blackout_phase_drops_and_narrowing_phase_slows(self):
+        loop = asyncio.get_running_loop()
+        arrivals = []
+        shape = Shape.parse("rate=2000,queue=3000+at0.1:rate=200+at0.25:rate=0")
+        pacer = Pacer(shape, lambda data: arrivals.append(loop.time()))
+        shape.arm(loop.time())
+        for _ in range(60):
+            pacer.push(bytes(1000))
+            await wait(5)
+        stats = pacer.stats()
+        # Everything pushed after 0.25 s is blacked out; before that, 4.1 ms then 41 ms spacing.
+        self.assertGreater(stats["blackout"], 0)
+        self.assertEqual(stats["blackout"] + stats["out"] + stats["overflow"] + len(pacer.queue), 60)
+        early = [b - a for a, b in zip(arrivals, arrivals[1:]) if b - a < 0.02]
+        late = [b - a for a, b in zip(arrivals, arrivals[1:]) if b - a >= 0.02]
+        self.assertTrue(early and late)
+        self.assertLess(sum(early) / len(early), 0.012)
+        self.assertGreater(sum(late) / len(late), 0.03)
+
 
 class ForwarderTests(unittest.IsolatedAsyncioTestCase):
     async def test_worker_and_peer_only_see_the_forwarder(self):
@@ -122,7 +158,7 @@ class ForwarderTests(unittest.IsolatedAsyncioTestCase):
         worker.sendto(b"early", local)
         await wait(30)
         self.assertEqual(peer_got, [])
-        self.assertEqual(forwarder.stats()["host_to_viewer"], {"in": 1, "out": 0, "unsent": 1, "lost": 0, "overflow": 0, "bits": 264, "peak_backlog_ms": 0.0})
+        self.assertEqual(forwarder.stats()["host_to_viewer"], {"in": 1, "out": 0, "unsent": 1, "lost": 0, "blackout": 0, "overflow": 0, "bits": 264, "peak_backlog_ms": 0.0})
         forwarder.close()
         worker.close()
         peer.close()
