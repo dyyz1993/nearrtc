@@ -346,6 +346,20 @@ impl Path {
         self.write_request(first, flags, fragments);
     }
 
+    // Experiment (`parallel`): a different, already proven hole may be
+    // requested while an earlier request is still in flight.
+    pub fn request_replay_now(&self, first: u32, flags: u8) {
+        if !self
+            .requests
+            .lock()
+            .unwrap()
+            .start_unspaced(first, flags, Instant::now())
+        {
+            return;
+        }
+        self.write_request(first, flags, u16::MAX);
+    }
+
     fn write_request(&self, first: u32, flags: u8, fragments: u16) {
         let mut data = [0u8; 7];
         data[..4].copy_from_slice(&first.to_be_bytes());
@@ -456,7 +470,11 @@ impl Path {
                 let _ = self.write(WAKE, &[0; 16], self.target());
                 next_pulse = now + RETRY;
             }
-            if !self.sender && !hinted && self.motion_replay() && !self.delayed() {
+            if !self.sender
+                && !hinted
+                && self.motion_replay()
+                && (!self.delayed() || super::lab().predict)
+            {
                 if let Some(gap) = last_data
                     .map(|t| now.duration_since(t))
                     .filter(|&dt| dt >= Duration::from_millis(45))

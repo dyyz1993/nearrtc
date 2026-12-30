@@ -39,6 +39,37 @@ fn check(valid: bool) -> io::Result<()> {
     }
 }
 
+// Experiment switches for the repair path, see
+// docs/plans/2026-12-30-latest-repair-ab-design.md. Read once at start; every
+// default reproduces the shipped behaviour.
+struct Lab {
+    predict: bool,
+    one_id: bool,
+    parallel: bool,
+    check_delay: usize,
+}
+static LAB: std::sync::OnceLock<Lab> = std::sync::OnceLock::new();
+fn lab() -> &'static Lab {
+    LAB.get_or_init(|| {
+        let flag = |name: &str| std::env::var(name).is_ok_and(|v| v == "1");
+        let lab = Lab {
+            predict: flag("NEARRTC_LAB_PREDICT"),
+            one_id: flag("NEARRTC_LAB_ONE_ID"),
+            parallel: flag("NEARRTC_LAB_PARALLEL"),
+            check_delay: std::env::var("NEARRTC_LAB_CHECK_DELAY")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(8)
+                .clamp(5, 8),
+        };
+        eprintln!(
+            "lab predict={} one_id={} parallel={} check_delay={}",
+            lab.predict, lab.one_id, lab.parallel, lab.check_delay
+        );
+        lab
+    })
+}
+
 fn metric(index: usize) -> PathMetrics {
     PathMetrics {
         id: PathId(index as u16),
@@ -418,7 +449,7 @@ impl Receiver {
                 |mask, (i, &seen)| if seen { mask } else { mask | (1 << i) },
             )
         });
-        if self.delayed && last - start < 2 {
+        if self.delayed && last - start < if lab().one_id { 1 } else { 2 } {
             return None;
         }
         if !self.delayed && fragments.is_none() && last - start < WINDOW {
@@ -435,6 +466,23 @@ impl Receiver {
             }
         }
         Some((start, mask, fragments.unwrap_or(u16::MAX)))
+    }
+
+    // Experiment (`parallel`): the first hole beyond the five-record mask whose
+    // absence a later complete record already proves, with a mask of the
+    // incomplete records that follow it. Requesting it now lets two nearby
+    // losses share one round trip; `pending` still deduplicates.
+    fn second_hole(&self, start: u32) -> Option<(u32, u8)> {
+        let last = *self.frames.keys().next_back()?;
+        let incomplete = |id: u32| self.frames.get(&id).is_none_or(|f| f.remaining != 0);
+        let id = (start + 5..=last).find(|&id| incomplete(id))?;
+        if !(id + 1..=last).any(|later| !incomplete(later)) {
+            return None;
+        }
+        let mask = (0..5u32)
+            .filter(|&k| id + k <= last && incomplete(id + k))
+            .fold(0u8, |mask, k| mask | (1 << k));
+        Some((id, mask))
     }
 
     // Skip holes outside the bounded reorder window. Never emit partial frames.
@@ -500,6 +548,11 @@ fn receive(sockets: Vec<Arc<Path>>, count: u32) -> io::Result<()> {
         sockets[index].delivered(state.next);
         if let Some((start, mask, fragments)) = state.missing(Instant::now()) {
             sockets[index].request_replay(start, mask, fragments);
+            if lab().parallel {
+                if let Some((hole, flags)) = state.second_hole(start) {
+                    sockets[index].request_replay_now(hole, flags);
+                }
+            }
         }
         // A lost fragment need not silence the socket. Signal a broken
         // reference chain even while later delta frames keep arriving.
@@ -530,6 +583,7 @@ fn main() -> io::Result<()> {
         .collect::<Result<_, _>>()
         .map_err(io::Error::other)?;
     check((1..=1_000_000).contains(&count) && matches!(endpoints.len(), 2 | 4))?;
+    lab();
     let mut secret = [0u8; 32];
     io::stdin().read_exact(&mut secret)?;
     let managed = role == "recv-managed";

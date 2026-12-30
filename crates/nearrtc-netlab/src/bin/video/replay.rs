@@ -201,6 +201,16 @@ impl Requests {
         true
     }
 
+    /// Like `start` without the spacing rule, for a different hole that is
+    /// already proven while an earlier request is still in flight.
+    pub fn start_unspaced(&mut self, id: u32, flags: u8, now: Instant) -> bool {
+        if id == 0 || self.pending(id, now) {
+            return false;
+        }
+        self.previous = self.last.replace((id, flags & MASK, now));
+        true
+    }
+
     pub fn pending(&self, id: u32, now: Instant) -> bool {
         [self.last, self.previous]
             .into_iter()
