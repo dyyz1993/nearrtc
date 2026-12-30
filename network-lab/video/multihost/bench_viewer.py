@@ -252,8 +252,14 @@ class Trial:
             await r.abort()
 
         self.trace("browser")
+        # Software decode on every platform: the page's probe needs I420
+        # frames, and macOS VideoToolbox hands out NV12 (every frame then
+        # fails the "expected 1080p I420" check). This also keeps the viewer's
+        # decode path the same as the Linux baseline.
         self.browser = await self.pw.chromium.launch(
-            executable_path=shutil.which("chromium"), headless=True
+            executable_path=shutil.which("chromium"),
+            headless=True,
+            args=["--disable-gpu", "--disable-accelerated-video-decode"],
         )
         stack.push_async_callback(self.browser.close)
         new = await self.browser.new_page(viewport={"width": 800, "height": 500})
