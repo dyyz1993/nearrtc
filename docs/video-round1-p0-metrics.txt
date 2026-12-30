@@ -1,0 +1,38 @@
+total chunks=8723  session1=5003  session2=3720
+
+== session 1: viewer#1 started 05:21:36.268, sender started ~05:21:38.6 (±0.5 s) ==
+first chunk +3.35s after viewer-start  (unix 1798608099.619);  last chunk unix 1798608270.520
+startup phase 05:21:36-45: chunks=164
+steady 05:21:45-05:23:05 (before sender restart): n=2351 chunks, span=80.0s, rate=29.40/s
+   inter-chunk gap ms: p50=35.9 p95=71.7 p99=77.6 max=84
+   gaps >=100ms:0  200ms:0  300ms:0  400ms:0  500ms:0
+
+sender restart: A stopped sender 05:23:07.582, started 05:23:08.594 (A clock)
+   max gap in window = 2781 ms: last chunk before 1798608186.628, first chunk after 1798608189.409
+   first new chunk +0.81s after sender start (cross-machine clocks; stall length itself is B-local)
+steady after sender restart 05:23:12-05:24:30: n=2344 chunks, span=77.9s, rate=30.07/s
+   inter-chunk gap ms: p50=34.8 p95=70.1 p99=78.6 max=127
+   gaps >=100ms:1  200ms:0  300ms:0  400ms:0  500ms:0
+
+== session 2: viewer#2 started 05:24:32.573 (sender kept running) ==
+first chunk +0.29s after viewer-start (unix 1798608272.864);  last chunk unix 1798608398.376
+steady 05:24:42-05:26:38: n=3436 chunks, span=116.0s, rate=29.63/s
+   inter-chunk gap ms: p50=35.4 p95=71.0 p99=76.9 max=446
+   gaps >=100ms:2  200ms:2  300ms:2  400ms:1  500ms:0
+directory restart: stopped 05:25:29.961, restarted 05:25:33.983 (B clock, same machine)
+   directory stop at 1798608329.961: gap spanning it = 18 ms (last-before 1798608329.960, first-after 1798608329.978)
+   directory start at 1798608333.983: gap spanning it = 56 ms (last-before 1798608333.932, first-after 1798608333.989)
+worker kill on A at 05:25:39.774 (A clock)
+   worker kill at 1798608339.774: gap spanning it = 77 ms (last-before 1798608339.755, first-after 1798608339.832)
+steady after worker kill 05:25:40-05:26:38: n=1719 chunks, span=57.7s, rate=29.78/s
+   inter-chunk gap ms: p50=35.2 p95=71.5 p99=77.0 max=93
+   gaps >=100ms:0  200ms:0  300ms:0  400ms:0  500ms:0
+
+session 1 overall: 5003 chunks in 170.9s = 29.27/s
+session 2 overall: 3720 chunks in 125.5s = 29.64/s
+
+== session 2 gaps >= 100 ms ==
+   gap  301 ms  from 05:25:34.660 to 05:25:34.961  (B clock)
+   gap  446 ms  from 05:25:39.832 to 05:25:40.278  (B clock)
+   reference events: directory stopped 05:25:29.961, directory started 05:25:33.983 (B clock);
+                     worker kill on A 05:25:39.774 (A clock); A worker had etime 00:05 when inspected at ~05:25:39.7 => A's worker restarted ~05:25:34-35 after directory returned
