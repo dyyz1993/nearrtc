@@ -118,6 +118,8 @@ async def run(opts, tmp):
     name = f"{opts.network}-{opts.rate}-r{opts.round}-{opts.mode}"
     if shape:
         name += "-" + shape.tag()
+    if opts.seconds:
+        name += f"-s{opts.seconds}"
     target = opts.out / f"{name}.json"
     if target.exists():
         raise FileExistsError(target)
@@ -125,6 +127,10 @@ async def run(opts, tmp):
     desktop = PauseTrial(
         opts.source, target, opts.rate, opts.mode, library, opts.network, tail_kbps=opts.tail_kbps
     )
+    if opts.seconds:
+        # The motion cycle repeats, so a longer trial is more of the same
+        # motion; a path change can then land well inside it.
+        desktop.seconds = opts.seconds
     desktop.open()
     host, port = address(opts.local)
     directory = (address(opts.control)[0], opts.directory_port)
@@ -351,6 +357,9 @@ def main():
     p.add_argument("--rate", type=int, default=500)
     p.add_argument("--round", type=int, default=1, help="settle_bench round number; the seed is 90 + round")
     p.add_argument("--tail-kbps", type=int)
+    p.add_argument(
+        "--seconds", type=int, help="stretch a moving trial to 20..600 s (the motion cycle repeats)"
+    )
     p.add_argument("--native", type=Path, help="prebuilt TailRemote lab.so")
     p.add_argument("--iface", help="interface toward the viewer for wire counters")
     p.add_argument("--directory-port", type=int, default=45780)
@@ -361,6 +370,8 @@ def main():
     opts = p.parse_args()
     if opts.tail_kbps is not None and (opts.mode != "tail" or not 100 <= opts.tail_kbps <= opts.rate):
         p.error("--tail-kbps applies to --mode tail only")
+    if opts.seconds is not None and (opts.network != "moving" or not 20 <= opts.seconds <= 600):
+        p.error("--seconds requires --network moving and a value in 20..600")
     if opts.shape:
         try:
             Shape.parse(opts.shape)
