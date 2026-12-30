@@ -41,15 +41,25 @@ async def run(out, min_gap):
     stamps = []
     loop = asyncio.get_running_loop()
     origin = time.monotonic()
-    # Written as frames arrive so a driver can see the stream flow.
-    with open(out, "w") as handle:
+    # Written as frames arrive so a driver can see the stream flow; the
+    # summary is rewritten every two seconds, so a group kill of the pipeline
+    # still leaves one behind.
+    last = 0.0
+    with open(out, "w") as handle, open(out + ".summary", "w") as summary_file:
         while data := await loop.run_in_executor(None, sys.stdin.buffer.read, 4096):
             for packet in decoder.parse(data):
                 for _ in decoder.decode(packet):
                     stamps.append((time.monotonic() - origin) * 1000)
                     handle.write(f"{stamps[-1]:.1f}\n")
                     handle.flush()
-    print(json.dumps(summary(stamps, min_gap, origin)), flush=True)
+                    if stamps[-1] / 1000 - last >= 2:
+                        last = stamps[-1] / 1000
+                        summary_file.seek(0)
+                        summary_file.truncate()
+                        summary_file.write(json.dumps(summary(stamps, min_gap, origin)))
+                        summary_file.flush()
+    result = json.dumps(summary(stamps, min_gap, origin))
+    print(result, flush=True)
 
 
 def main():
