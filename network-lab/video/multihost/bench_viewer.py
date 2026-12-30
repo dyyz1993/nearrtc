@@ -301,7 +301,10 @@ class Trial:
             (self.out / f"{self.name}.{slot}.png").write_bytes(base64.b64decode(png))
         (self.out / f"{self.name}.h264").write_bytes(self.stream)
         data = await asyncio.wait_for(self.page.evaluate("window.log"), 45)
-        self.trace(f"stop: {len(data[self.kind])} pictures, {len(self.received)} received")
+        self.trace(
+            f"stop: {len(data[self.kind])} pictures, {len(self.received)} received, "
+            f"relay {self.relay.counts if self.relay else None}, states {data['states'][-3:]}"
+        )
         invalid = data["errors"][:2] + self.page_errors[:2] if data["errors"] or self.page_errors else []
         return {
             "invalid": invalid if invalid or not data[self.kind] else [],
