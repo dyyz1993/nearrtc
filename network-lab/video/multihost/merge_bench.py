@@ -103,7 +103,7 @@ def merge(sender, viewer):
     a_to_b, b_to_a = host.get("host_to_viewer"), host.get("viewer_to_host")
 
     def dropped(counts):
-        return sum(counts.get(key, 0) for key in ("lost", "overflow")) if counts else 0
+        return sum(counts.get(key, 0) for key in ("lost", "overflow", "blackout")) if counts else 0
 
     return {
         "two_host": True,

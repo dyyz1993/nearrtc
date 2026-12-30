@@ -62,8 +62,14 @@ sender asks for in `hello`; start it with `--shape` to serve only that one. The
 control channel and the clock probes are not shaped, so `clock.error_ms` stays
 that of the real path and the shaped delay shows up in the cross-machine
 intervals exactly. Merged files gain a `shaper` section with both directions'
-counters, and `lost` = loss + overflow. NearRTC arms only: TailRemote's ICE
+counters, and `lost` = loss + overflow + blackout. NearRTC arms only: TailRemote's ICE
 candidates are not rewritten.
+
+Phases change the shape from a given second of the trial, separated by `+`:
+`SHAPE="rate=3000+at5:rate=500+at8:rate=0"` runs wide for 5 s, narrows to 500 kbit/s,
+and blacks out from 8 s (`rate=0` drops everything, counted as `blackout`); `delay`,
+`loss` and `rate` may each be overridden per phase. The phase clock starts at the
+`start` reply, on the forwarder's own loop clock.
 
 On Ubuntu 24.04 containers `python3.12 -m venv` needs `python3.12-venv`, and when
 rustup has no default toolchain the scripts export `RUSTUP_TOOLCHAIN=stable`, which

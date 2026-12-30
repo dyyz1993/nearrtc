@@ -219,6 +219,9 @@ async def run(opts, tmp):
         await asyncio.sleep(1.0)
         await channel.request("start")
         start = mono()
+        if shape:
+            # Phases count from the trial start, on the forwarder's own clock.
+            shape.arm(asyncio.get_running_loop().time())
         iface.begin()
 
         def elapsed():
