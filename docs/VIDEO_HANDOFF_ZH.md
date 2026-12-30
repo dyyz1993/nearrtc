@@ -1,6 +1,6 @@
 # NearRTC 视频实验交接与真机测试
 
-**接手入口** · [代码基线 50bd91c](https://github.com/dyyz1993/nearrtc/commit/50bd91c86f358ce3466f55ca133144807165164b) · [逐轮 CSV](../network-lab/video/latest-results.csv) · [测量方法](../network-lab/video/LATEST.md) · [视频实验索引](../network-lab/video/README.md) · [本地接手第一轮结果](VIDEO_ROUND1_ZH.md) · [Latest 停顿归因](VIDEO_LATEST_STALLS_ZH.md)
+**接手入口** · [代码基线 50bd91c](https://github.com/dyyz1993/nearrtc/commit/50bd91c86f358ce3466f55ca133144807165164b) · [逐轮 CSV](../network-lab/video/latest-results.csv) · [测量方法](../network-lab/video/LATEST.md) · [视频实验索引](../network-lab/video/README.md) · [本地接手第一轮结果](VIDEO_ROUND1_ZH.md) · [Latest 停顿归因](VIDEO_LATEST_STALLS_ZH.md) · [P1 两机逐帧时间线](VIDEO_P1_TWO_HOST_ZH.md)
 
 当前成果在 `work` 分支。先拉取该分支，记录实际提交号。**下一步用两台 Linux 机器跑通单路视频，随后补齐跨机浏览器测量。** 没有硬件编解码也可以开工。Latest 仍是可选实验模式，保留 Replay 对照，暂不改默认策略。
 
@@ -173,7 +173,7 @@ Latest 比 TailRemote 多用 6.3% 双向流量。首张新画面在 20 次中领
 | P3 | Wi-Fi 与有线双向切换、UDP 端口变化、双方同时换 IP、独立路径故障 | 切换前后路由、控制面恢复、媒体恢复和卡顿分布，区分 Tailscale 漫游与应用地址变化 |
 | P4 | 充足带宽下测 1440p60，再测 4K30、Mac 硬编解码与长会话 | 1440p60 目标至少 58 变化 FPS，记录 CPU、GPU、温度、内存、硬件回退及画面异常 |
 
-P1 是下一项开发工作。现有 [qhd.py](../network-lab/video/qhd.py) 和 [settle_bench.py](../network-lab/video/settle_bench.py) 共用本机时钟，不能直接拿不同机器的单调时钟相减。跨机先记录时钟偏差、漂移与误差范围，或用同一采集设备拍摄两端可见时间码。差值小于测时误差时标为无法区分。视频恢复和真实键鼠输入到屏幕响应分别报告。
+P1 是下一项开发工作。现有 [qhd.py](../network-lab/video/qhd.py) 和 [settle_bench.py](../network-lab/video/settle_bench.py) 共用本机时钟，不能直接拿不同机器的单调时钟相减。跨机先记录时钟偏差、漂移与误差范围，或用同一采集设备拍摄两端可见时间码。差值小于测时误差时标为无法区分。视频恢复和真实键鼠输入到屏幕响应分别报告。2026-12-30 已按此实现两机版（[multihost/bench.sh](../network-lab/video/multihost/README.md)）：钟差用控制通道上的四时间戳探测拟合并记录误差上界，回环验证通过，跨机数字待 B 端可用后补，见 [P1 结果页](VIDEO_P1_TWO_HOST_ZH.md)。
 
 ### 验收与回传
 
