@@ -368,7 +368,18 @@ class Endpoint:
         return True
 
 
+def fine_timer():
+    """Windows ticks every 15.6 ms by default; asyncio sleeps round up to a tick,
+    which turned the 30 fps pacing into a ~160 ms stall every few frames on
+    nearo-win-3. Ask for 1 ms for this process (Windows 10 2004+ scopes it)."""
+    if os.name == "nt":
+        import ctypes
+
+        ctypes.windll.winmm.timeBeginPeriod(1)
+
+
 async def main():
+    fine_timer()
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("role", choices=("directory", "sender", "viewer"))
     p.add_argument("directory", type=address)
