@@ -17,7 +17,9 @@ import av
 import numpy as np
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-BINARY = Path(__file__).resolve().parents[2] / "crates/target/release/neartc-video"
+BINARY = Path(__file__).resolve().parents[2] / "crates/target/release" / (
+    "neartc-video.exe" if os.name == "nt" else "neartc-video"
+)
 FPS = 60
 
 
