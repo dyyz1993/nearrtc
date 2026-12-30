@@ -22,7 +22,10 @@
 #
 # Needs root (passwordless sudo) and iproute2. The EXIT trap rolls back a
 # failed `up`. P3_SUBNET overrides 10.77.0; the script refuses a subnet the
-# host already routes.
+# host already routes. While the lab is up it sets
+# net.bridge.bridge-nf-call-iptables to 0 in this network namespace (the
+# fleet containers drop bridged IP in their FORWARD rules otherwise) and
+# restores the saved value on `down`.
 set -eu
 NS_A=nearrtc-p3a; NS_B=nearrtc-p3b
 IF_A1=nearrtc-p3a1; IF_A2=nearrtc-p3a2; IF_B1=nearrtc-p3b1; IF_B2=nearrtc-p3b2
@@ -32,6 +35,22 @@ SUBNET=${P3_SUBNET:-10.77.0}
 A1=$SUBNET.1; A2=$SUBNET.11; B1=$SUBNET.2; B2=$SUBNET.12; DIR=$SUBNET.254
 sudo=${SUDO:-sudo -n}
 ip() { $sudo ip "$@"; }
+# Bridged IP packets traverse the host's FORWARD rules while this is 1; in the
+# fleet containers they are dropped there (ARP passes, ICMP does not). The lab
+# turns it off for the bridge's lifetime and puts the saved value back.
+NFCTL=/proc/sys/net/bridge/bridge-nf-call-iptables
+nf_saved=""
+
+nf_off() {
+  nf_saved=$($sudo cat "$NFCTL" 2>/dev/null) || return 0
+  $sudo sh -c "echo 0 > $NFCTL" 2>/dev/null || nf_saved=""
+}
+
+nf_restore() {
+  [ -n "$nf_saved" ] || return 0
+  $sudo sh -c "echo $nf_saved > $NFCTL"
+  nf_saved=""
+}
 
 usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; }
 case "${1:-}" in ""|help|-h) usage; exit 0 ;; esac
@@ -45,6 +64,7 @@ teardown() {
   ip netns del "$NS_B" 2>/dev/null || true
   for i in "$R_A1" "$R_A2" "$R_B1" "$R_B2"; do ip link del "$i" 2>/dev/null || true; done
   ip link del "$BR" 2>/dev/null || true
+  nf_restore
 }
 
 up() {
@@ -75,6 +95,7 @@ up() {
   ip -n "$NS_B" addr add "$B1/24" dev "$IF_B1"
   ip -n "$NS_B" link set "$IF_B1" up
   ip -n "$NS_B" addr add "$B2/24" dev "$IF_B2"
+  nf_off
   for src in "$NS_A $B1" "$NS_B $A1" "$NS_A $DIR" "$NS_B $DIR"; do
     set -- $src
     ip netns exec "$1" ping -q -c 1 -W 2 "$2" >/dev/null || die "smoke ping $1 -> $2 failed"
