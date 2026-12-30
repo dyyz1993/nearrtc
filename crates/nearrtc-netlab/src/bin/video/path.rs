@@ -207,13 +207,20 @@ impl Tail {
 
 // Estimate serialization rate within one packet train. Discard tiny samples,
 // gaps between source frames and sub-millisecond bursts. Report each sample once.
+// Only frames at least as new as the newest one seen count: a replayed frame's
+// packets come back to back at line rate and would read as a fast link.
 #[derive(Default)]
 struct Dispersion {
     train: Option<(u32, Instant, usize)>,
+    latest: Option<u32>,
     kbps: u32,
 }
 impl Dispersion {
     fn observe(&mut self, id: u32, now: Instant, bytes: usize) {
+        if self.latest.is_some_and(|latest| id < latest) {
+            return;
+        }
+        self.latest = Some(id);
         if let Some((current, start, total)) = &mut self.train {
             if *current == id {
                 *total += bytes;
@@ -734,6 +741,29 @@ mod tests {
         assert_eq!(sample.kbps, 0);
         sample.observe(1, now + Duration::from_millis(1032), 1000);
         assert_eq!(sample.kbps, 500);
+    }
+
+    #[test]
+    fn a_replayed_frame_does_not_read_as_a_fast_link() {
+        let mut sample = Dispersion::default();
+        let now = Instant::now();
+        // Frame 1's packets arrive spaced: a slow link.
+        sample.observe(1, now, 1100);
+        sample.observe(1, now + Duration::from_millis(30), 1000);
+        sample.observe(1, now + Duration::from_millis(60), 1000);
+        let slow = sample.kbps;
+        assert!(slow > 0 && slow < 1000);
+        // Frame 2 is newer; then frame 1 comes back replayed, back to back.
+        sample.observe(2, now + Duration::from_millis(90), 1100);
+        for i in 0..20 {
+            sample.observe(1, now + Duration::from_millis(100 + i), 1200);
+        }
+        assert_eq!(sample.kbps, slow);
+        // A new frame arriving back to back at line rate still counts.
+        for i in 0..20 {
+            sample.observe(3, now + Duration::from_millis(200 + i), 1200);
+        }
+        assert!(sample.kbps > 1000);
     }
 
     #[test]
