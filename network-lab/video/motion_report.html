@@ -1,0 +1,54 @@
+<!doctype html><html lang="zh-CN"><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NearRTC · 1440p60 实测</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f5;color:#152e37;font:16px/1.65 system-ui,sans-serif}
+main{max-width:1000px;margin:4vw auto;padding:0 18px}section{background:white;border-radius:16px;padding:20px;margin:16px 0}
+h1{font-size:clamp(23px,4vw,38px);margin:0}h2{font-size:16px;margin:0}small,p{color:#4b656b}
+select{border:1px solid #aec4c8;background:white;padding:10px;border-radius:8px;max-width:100%;font-size:16px}
+#metrics{display:flex;flex-wrap:wrap;gap:14px}#metrics div{flex:1 1 270px;padding:14px 18px;background:white;border-radius:10px;border-top:4px solid}
+strong{display:block;font-size:24px}svg{width:100%;display:block}text{font:14px system-ui;fill:#52707b}
+</style><main>
+<small>NEARRTC　 /　视频实验室　 /　22 秒</small>
+<h1>1440p60 的流畅度与停顿</h1>
+<p>单机软件编解码，Chromium 显示回调。配对实验使用相同的 H.264 码流。实时编码实验只测 NearRTC。</p>
+<label>测试场景　<select id="trial"></select></label>
+<p id="note"></p><div id="metrics"></div>
+<section><h2>每个源视频秒最终显示的新帧数</h2><svg id="fps"></svg>
+<small>虚线为 58 FPS。按源帧编号分组，跳帧和重复画面都不算新帧。该口径与从首帧起按显示时间统计的达标秒数不同。</small></section>
+<section><h2>相邻新画面的最长间隔（毫秒）</h2><svg id="gap"></svg>
+<small>间隔记在后一帧的源视频秒内。空白表示没有可计的间隔。橙色底纹对应注入丢包或断流的时间。</small></section>
+<p>画面年龄从发送端提交编码好的帧算起。实时时间线上的各档位会随带宽调整。整段 FPS 包括停顿。三个重复轮次分别列出，纠错组复用相同轮次的 TailRemote 对照。</p>
+</main><script>
+const data=__DATA__;
+const el=id=>document.getElementById(id);
+const colors={near:'#007f77',tail:'#b25325'};
+const labels={reserve:'稳态 + 纠错 · 9.6 Mbps 上限',fec:'稳态 + 纠错',steady:'稳态',loss:'丢包与断流 · 1 秒关键帧',rapid:'丢包与断流 · 250 毫秒关键帧',stairs:'阶梯限速',crush:'极低带宽',satellite:'600 毫秒往返'};
+for (const key of Object.keys(data).sort()) {
+ const label=key.replace('live-','').replace(/\d/g,'');
+ const title=key.startsWith('live-steady')?'稳态 + 纠错 · 14.4 Mbps 上限':key==='live-loss'?'丢包与断流 · 按需刷新':labels[label];
+ el('trial').add(new Option((key.startsWith('live-')?'实时编码 / ':'配对 / ')+title+' '+key.slice(-1).replace(/\D/,''),key));
+}
+function draw(id,rows,metric,limit){
+ const h=170, x=i=>64+37*i, y=v=>h+10-h*v/limit;
+ let s='';
+ if(rows.near.network==='loss')for(const [a,b] of [[4,8],[11.15,11.21],[15.62,15.87]])s+='<rect x="'+(x(a)-18)+'" width="'+Math.max(3,(b-a)*37)+'" y="10" height="170" fill="#feecd8"/>';
+ for(let v=0;v<=limit;v+=limit/4)s+='<path stroke="#dce6e7" d="M46 '+y(v)+'h814"/><text x="40" text-anchor="end" y="'+(y(v)+5)+'">'+v+'</text>';
+ if(id==='fps')s+='<path stroke="#869eac" stroke-dasharray="5 4" d="M46 '+y(58)+'h814"/>';
+ for(let i=0;i<22;i++){
+  s+='<text x="'+x(i)+'" text-anchor="middle" y="203">'+i+'s</text>';
+  for(const [side,row] of Object.entries(rows)){
+   const v=row[metric][i];
+   s+='<rect x="'+(x(i)+(side==='near'?-14:1))+'" rx="2" y="'+y(v)+'" width="13" height="'+(180-y(v))+'" fill="'+colors[side]+'"><title>'+side+' · '+i+'s · '+v+'</title></rect>';
+  }
+ }
+ el(id).setAttribute('viewBox','0 0 880 214');el(id).innerHTML=s;
+}
+function update(){
+ const rows=data[el('trial').value],n=rows.near.network;
+ el('note').textContent={clean:'18 Mbps，往返 240.7 毫秒。',loss:'18 Mbps，第 4–8 秒丢包 1%，第 11.15 秒断流 60 毫秒，第 15.62 秒断流 250 毫秒。',stairs:'0 / 4 / 9 / 14 / 18 秒依次切换至 18 / 2 / 0.4 / 8 / 18 Mbps。',crush:'0 / 4 / 11 / 17 秒依次切换至 18 / 0.15 / 3 / 18 Mbps。',satellite:'6 Mbps，媒体往返 600 毫秒。'}[n];
+ el('metrics').innerHTML=Object.entries(rows).map(([side,r])=>'<div style="border-color:'+colors[side]+'"><b style="color:'+colors[side]+'">'+(side==='near'?'NearRTC':'TailRemote')+'</b><strong>'+r.fps+' FPS</strong>画面年龄 P95　'+r.age_p95_ms+' ms<br>最长间隔　'+r.max_gap_ms+' ms<br>前向流量　'+r.mbps+' Mbps</div>').join('');
+ draw('fps',rows,'counts',60);draw('gap',rows,'gaps',Math.ceil(Math.max(...Object.values(rows).flatMap(r=>r.gaps))/40)*40);
+}
+el('trial').value='fec1';el('trial').onchange=update;update();
+</script></html>

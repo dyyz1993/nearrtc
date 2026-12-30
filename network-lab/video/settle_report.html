@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>弱网下的运动与静止恢复 · NearRTC</title>
+<style>
+*{box-sizing:border-box}body{max-width:1150px;margin:auto;padding:34px 4%;font:16px/1.65 system-ui,sans-serif;background:#f6f7f5;color:#172831}
+h1,h2{line-height:1.25;letter-spacing:-.03em}h1{font-size:clamp(26px,4vw,41px);margin:8px 0}h2{font-size:22px;margin:32px 0 10px}
+p{color:#485d67;margin:10px 0}small{letter-spacing:.1em;color:#086457;font-weight:bold}
+select,button{font:inherit;padding:7px 14px;background:white;color:inherit;border:1px solid #adbec4;border-radius:6px;cursor:pointer}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:22px 0 14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:16px}
+article{border:1px solid #dbe2e5;background:white;padding:14px;border-radius:10px}
+svg,img{width:100%;display:block}svg{margin-top:12px}text{font:12px system-ui;fill:#526270}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}td,th{padding:11px 9px;text-align:right;border-bottom:1px solid #dbe2e5}th:first-child,td:first-child{text-align:left;font-weight:bold}
+label{margin-right:12px}figure{margin:0}figcaption{font-size:14px;padding:8px 0}
+img{cursor:zoom-in}dialog{max-width:98vw;max-height:94vh;padding:0;border:0}dialog img{width:auto;cursor:zoom-out}dialog::backdrop{background:#14222ae8}
+.line{display:flex;background:#eff3f4;height:15px;margin:3px 0 16px;border-radius:3px;overflow:hidden}
+.label{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums}
+.key{display:inline-block;margin-right:14px;font-size:14px}
+#budget,#letters{margin:18px 0}
+.crop{overflow:auto;max-height:196px}
+.crop img{width:1920px;margin:-671px 0 0 -45px}
+</style>
+<small>NEARRTC　/　接收端实测</small>
+<h1>停下来，多久能看清？</h1>
+<p>同一份 4K 桌面，1080p H.264 输出，目标 30 FPS。模拟往返 240.7 ms，单向随机丢包 1%。短断网组在两次停止前 50 ms 起各中断 120 ms。</p>
+<header><select aria-label="选择测试轮次" id="pick"></select><label><input type="checkbox" id="controls"> 展开补充对照</label></header>
+<article id="budget" hidden></article><div class="grid" id="charts"></div>
+<div style="overflow:auto;margin:16px 0"><table><thead><tr><th>方案</th><th>显示 FPS</th><th>明显变化 FPS</th><th>延迟中位 / P95</th><th>最长帧间隔</th><th>代码达标</th><th>纹理达标</th><th>静态文字 SSIM</th><th>前向 kbps</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p id="note"></p>
+<p>曲线从接收端首张停止后的画面开始，水平线段表示画面维持。虚线为原运动区亮度采样 SSIM 0.90，连续维持 200 ms 才算恢复。时间从源画面停止算起，含编解码和网络延迟。该门槛衡量与 1080p 参考的接近程度，不能保证文字可读或达到原生 4K。</p>
+<p>显示 FPS 只计运动段 105 次更新中实际显示的不同帧号。明显变化要求运动区至少 1% 的采样点亮度变化达到 4 级，可能包含压缩噪声，也可能漏掉细微运动。延迟从计划采集时刻算到接收端显示，只计实际显示的运动帧。最长帧间隔只看各段运动内部相邻帧，不包括首帧等待、停顿和段尾。静态文字列为运动期间左侧文字边缘的中位分数。前向流量含协议开销和静止补帧。</p>
+<section id="letters" hidden></section><h2>接收端原图 · 固定样例</h2>
+<p>/*RATE*/ 随机丢包第 1 轮，按各帧实际显示时刻标注。两边补帧时刻不同。点击图片可按原尺寸查看，再次点击关闭。</p>
+<select id="scene" aria-label="截图场景"><option value="code">代码停滚</option><option value="texture">叶片静止</option></select>
+<div id="photos" class="grid" style="margin-top:14px"></div>
+<dialog id="zoom"><img alt="原始接收画面"></dialog>
+<script>
+const groups=/*DATA*/, shots=/*IMAGES*/;
+const names={eco:"NearRTC 省流版",lean:"NearRTC 弱网优化",settle:"NearRTC 补帧",tail:"TailRemote 六帧",old:"NearRTC 旧版",continuous:"TailRemote 持续送帧"};
+const colors={eco:"#007365",lean:shots.eco?"#5362ac":"#007365",settle:shots.lean?"#5362ac":"#007365",tail:"#b4491c",old:"#5362ac",continuous:"#93368e"};
+const $=id=>document.getElementById(id);
+const durations=t=>t===null?"未达标":t+" ms";
+for(const k of Object.keys(groups).sort().reverse()){
+ const [net,bw,n]=k.split("-");
+ $("pick").add(new Option((bw==="1000"?"1 Mbps":"500 kbps")+" · "+(net==="random"?"随机丢包":"丢包 + 短断网")+" · 第 "+n.slice(1)+" 轮",k));
+}
+$("pick").value="/*EXAMPLE*/";
+if(shots.eco){
+ document.querySelector("h1").textContent="带宽接近时，画面还能多流畅？";
+ $("controls").checked=true;
+ names.lean="NearRTC 上一版";
+ if(shots.text){
+  $("letters").hidden=false;
+  $("letters").innerHTML='<h2>短断网后 · 静态文字对比</h2><p>固定展示短断网组第 1 轮，第一次中断恢复后、叶片仍在运动时的左侧英文测试区。可横向滚动或点击查看 1080p 原图。</p><div class="grid">'+Object.entries(shots.text).map(([k,b])=>'<article><b>'+names[k]+'</b><div class="crop"><img alt="'+names[k]+' 文字" src="data:image/png;base64,'+b+'"></div></article>').join("")+'</div>';
+ }
+}
+function plotBudget(g,modes){
+ const labels=["运动视频","静止补帧","前向其余流量","反向流量"];
+ const fills=["#21577b","#129382","#de913b","#8a88b7"];
+ const b=$("budget"),r=g.eco;
+ b.hidden=false;
+ b.innerHTML='<b>双向流量 · kbps</b><p>'+labels.map((v,i)=>'<span class="key"><span style="color:'+fills[i]+'">■</span> '+v+'</span>').join("")+'</p>'+modes.map(k=>{
+ const d=g[k],v=[d.active_payload,d.idle_payload,d.non_video,d.reverse];
+ return '<div class="label"><b style="color:'+colors[k]+'">'+names[k]+'</b><span>'+d.total.toFixed(1)+'</span></div><div class="line">'+v.map((a,i)=>'<span title="'+labels[i]+' '+a+'" style="background:'+fills[i]+';width:'+a/5+'%"></span>').join("")+'</div>';
+ }).join("")+'<p>本轮省流版和 TailRemote 的流量'+(r.matched?'接近':'超出配对范围')+'。前向与双向平均流量各自相差不超过 10% 才算接近。柱长以 500 kbps 为参照，各项均按整段 11 秒折算。前向其余流量是链路总量减去编码视频，包含封包、纠错等开销。</p>';
+}
+function draw(){
+ const g=groups[$("pick").value], c=$("controls");
+ const primary=g.eco?"eco":g.lean?"lean":"settle";
+ c.disabled=!(g.old||g.lean&&g.settle||g.eco&&g.lean);
+ const modes=Object.keys(names).filter(m=>g[m]&&([primary,"tail"].includes(m)||c.checked));
+ $("note").textContent=g.lean?("第 1、2 轮复用上轮的对照记录，第 3、4 轮双方用新丢包序列重跑。补充对照包括之前的 NearRTC 补帧版本，以及随机丢包前两轮的 TailRemote 持续送帧版本。") : c.disabled?"补充对照仅在两档随机丢包的前两轮提供。":"补充对照中，旧版保留定期关键帧，两套对照编码器在静止时都持续接收每秒 30 帧。";
+ if(g.eco){
+  plotBudget(g,modes);
+  $("note").textContent="第 1、2 轮复用上次的对照数据，第 5、6 轮三种方案均重新实测。编号沿用丢包种子。对照均采用同一 Linux 模拟链路和真实软件编解码，TailRemote 复现六次补帧时序。";
+ }
+ $("rows").innerHTML=modes.map(m=>{
+ const r=g[m];return '<tr><td style="color:'+colors[m]+'">'+names[m]+'</td>'+[r.fps,r.changed_fps,r.age_ms+" / "+r.age_p95_ms+" ms",durations(r.max_gap_ms),durations(r.code_ms),durations(r.texture_ms),r.text,r.wire_kbps].map(x=>'<td>'+x+'</td>').join("")+'</tr>'}).join("");
+ $("charts").innerHTML=["code","texture"].map((scene,i)=>{
+ const limit=i?5000:2500,x=t=>42+t*398/limit,y=s=>194-177*s;
+ let a='<article><b>'+(i?"叶片静止":"代码停滚")+' · 原运动区 SSIM</b><svg viewBox="0 0 460 228">';
+ for(const s of [0,.25,.50,.75,.90,1])a+='<path stroke="'+(s===.9?'#68828d':'#e2eaed')+'" stroke-dasharray="'+(s===.9?'5 4':'none')+'" d="M42 '+y(s)+'H440"/><text x="3" y="'+(y(s)+4)+'">'+s.toFixed(2)+'</text>';
+ for(let j=0;j<=5;j++)a+='<text text-anchor="middle" x="'+x(j*limit/5)+'" y="216">'+j*limit/5000+'s</text>';
+ for(const m of modes){
+ const pts=g[m].curves[scene];if(!pts.length)continue;
+ const path=pts.map(([t,s],j)=>(j?"H":"M")+x(t)+(j?"V":" ")+y(s)).join("")+"H440";
+ a+='<path stroke="'+colors[m]+'" fill="none" stroke-width="2" d="'+path+'"><title>'+names[m]+' · 终值 '+pts.at(-1)[1]+'</title></path>';
+ }
+ return a+'</svg></article>';
+ }).join("");
+}
+function photos(){
+ $("photos").innerHTML=[shots.eco?"eco":shots.lean?"lean":"settle","tail"].map(m=>'<div>'+shots[m].filter(([s])=>s===$("scene").value).map(([s,t,b])=>'<figure><img alt="'+names[m]+'" src="data:image/png;base64,'+b+'"><figcaption>'+names[m]+(t<0?' · 停止前 ':' · 停止后 ')+Math.abs(t)+' ms</figcaption></figure>').join("")+'</div>').join("");
+ for(const el of document.querySelectorAll("figure img,.crop img"))el.onclick=()=>{$("zoom").firstChild.src=el.src;$("zoom").showModal()};
+}
+$("zoom").onclick=()=>$("zoom").close();
+$("pick").onchange=$("controls").onchange=draw;
+$("scene").onchange=photos;draw();photos();
+</script></html>

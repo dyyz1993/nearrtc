@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NearRTC 与 TailRemote ｜ 1440p 对照测试</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1100px;padding:4vw 3vw;color:#17283b;background:#f4f6f8;font:15px/1.65 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+h1{margin:.3em 0;font-size:clamp(24px,4vw,36px);letter-spacing:-.03em}h2{font-size:19px;margin:1.2em 0 .4em}p{color:#46566b;margin:.6em 0}
+small{font-size:12px;letter-spacing:2px;color:#365574}section{background:white;border:1px solid #d4dee6;padding:clamp(12px,2vw,25px);margin:20px 0;border-radius:14px}
+header,nav{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+select,button{max-width:100%;min-width:0;font:inherit;color:#1e4262;border:1px solid #ccd9e4;border-radius:7px;background:white;padding:7px}button{cursor:pointer;padding:3px 10px}
+button[aria-pressed=true]{background:#153954;color:white;border-color:#153954}
+.near{color:#00746c}.tail{color:#ad4c15}
+.scroll{overflow-x:auto}table{width:100%;white-space:nowrap;border-collapse:collapse}
+th,td{text-align:right;padding:10px 9px;border-bottom:1px solid #e8ecf3}
+th{font-weight:500;color:#506075;font-size:13px}td:first-child,th:first-child{text-align:left}
+canvas{display:block;width:100%;height:270px}strong{font-weight:650}#note{min-height:26px}
+</style>
+<small>NEARRTC　/　VIDEO LAB</small>
+<h1>断线后多久恢复，恢复后有多流畅？</h1>
+<p>2560 × 1440 · H.264 · 模拟 RTT 240.7 ms · 双方共用同一份编码数据，依次通过本机 TURN/TCP 播放。</p>
+<section>
+<header><strong>选择场景</strong><select id="which" aria-label="选择测试场景"></select></header>
+<div class="scroll"><table>
+<thead><tr><th>传输端</th><th>恢复时间</th><th>平均显示 FPS</th><th>P95 画面年龄</th><th>最长画面间隔</th><th>间隔超 200 ms</th></tr></thead><tbody id="rows"></tbody>
+</table></div>
+<h2>画面时间线</h2>
+<nav><strong><span class="near">● NearRTC</span>　<span class="tail">● TailRemote</span></strong>
+<div><button id="fps" aria-pressed="true">每秒新画面</button> <button id="age" aria-pressed="false">画面年龄</button></div></nav>
+<canvas id="plot" aria-label="各秒的显示帧数或每帧的画面年龄"></canvas>
+<p id="note"></p>
+<p>横轴为开播后的时间。灰色区域代表双向断网。画面年龄从提交编码帧算至浏览器回调，空白处可能正处于卡顿。末尾另留 1 秒显示晚到的帧。表内帧率按完整 22 秒素材计。</p>
+</section>
+<section><header><strong>保留 1440p 时，降低帧率能提高多少画质？</strong>
+<select id="budget" aria-label="链路带宽"><option>3</option><option selected>6</option><option>12</option><option>18</option></select> Mbps</header>
+<div class="scroll"><table><thead><tr><th>编码 FPS</th><th>视频 Mbps</th><th>平均 SSIM</th><th>代码</th><th>界面</th><th>三维运动</th><th>自然纹理</th></tr></thead><tbody id="levels"></tbody></table></div>
+<p>画质按同一时刻的原始帧与本地解码帧比较。SSIM 越接近 1 越好，无法反映丢帧、卡顿或输入延时。两端使用相同码流。</p></section>
+<p>测试使用 TailRTC 原生发送端和网页会话，以及 NearRTC 实验传输端和 WebCodecs。素材已预编码。浏览器按原始分辨率读取帧号，页面按比例缩放。该对照未涵盖硬件采集、物理网卡切换或键鼠往返。</p>
+<script>
+const [pairs,quality]=__RESULTS__;
+const $=id=>document.getElementById(id);
+const labels={steady:"稳定",dual:"双方换 IP",host:"主机重启",viewer:"观看端重启",both:"双方重启"};
+const names={near:"NearRTC",tail:"TailRemote"};
+const colors={near:"#00746c",tail:"#ba5419"};
+let mode="fps";
+const num=(x,d=1)=>Number(x).toFixed(d);
+for(const [id,{near:r}] of Object.entries(pairs)){
+  const first=id.endsWith("_t")?"TailRemote":"NearRTC";
+  $("which").add(new Option(labels[r.case]+" · "+r.budget_mbps+" Mbps · "+r.source_fps+" FPS · "+first+" 先跑",id));
+  if(r.case==="dual") $("which").value=id;
+}
+function row(id,values,cls=""){
+ const tr=$(id).insertRow();
+ for(const val of values){const td=tr.insertCell();td.textContent=val;td.className=cls}
+}
+function levels(){
+ $("levels").replaceChildren();
+ for(const q of quality.filter(q=>q.mbps===$("budget").value))
+   row("levels",[q.fps,q.actual,...["ssim","code","ui","sphere","texture"].map(k=>num(q[k],3))]);
+}
+function draw(){
+ const pair=pairs[$("which").value],cut=pair.near.case!=="steady";
+ $("rows").replaceChildren();
+ for(const [key,r] of Object.entries(pair)){
+  const ms=r.fresh_ms;
+  row("rows",[names[key],ms===""?"—":ms==="DNF"?"未恢复":num(ms/1000,2)+" s",
+    num(r.fps,2),r.age_p95_ms+" ms",r.longest_gap_ms+" ms",r.gaps_over_200ms],key);
+ }
+ $("note").textContent=cut?"恢复时间从第 4.9 秒开始计，要求连续三幅新画面的帧号在 200 毫秒内递增。":"未主动注入丢包或断网。帧数波动也会受到主机负载和浏览器调度影响。";
+ const c=$("plot"),ctx=c.getContext("2d"),dpr=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;
+ c.width=w*dpr;c.height=h*dpr;ctx.scale(dpr,dpr);
+ const xmax=pair.near.counts.length;
+ const cap=mode==="fps"?60:Math.max(200,Math.ceil(Math.max(...Object.values(pair).flatMap(r=>r.ages.map(p=>p[1])))/200)*200);
+ const X=t=>44+t*(w-54)/xmax,Y=v=>h-28-v*(h-60)/cap;
+ ctx.font="12px system-ui";ctx.fillStyle="#526981";ctx.fillText(mode==="fps"?"帧数":"毫秒",2,15);
+ if(cut){ctx.fillStyle="#e2e7ef";ctx.fillRect(X(4.1),Y(cap),X(4.9)-X(4.1),Y(0)-Y(cap))}
+ ctx.fillStyle="#526981";
+ for(let i=0;i<=4;i++){
+  const value=cap*i/4;
+  ctx.fillText(value,3,Y(value)+4);ctx.strokeStyle="#d7e0e8";
+  ctx.beginPath();ctx.moveTo(X(0),Y(value));ctx.lineTo(X(xmax),Y(value));ctx.stroke();
+ }
+ for(let i=0;i<xmax;i+=w<500?4:2)ctx.fillText(i+"s",X(i)-5,h-7);
+ for(const [key,r] of Object.entries(pair)){
+   ctx.fillStyle=colors[key];
+   if(mode==="fps")r.counts.forEach((v,i)=>{
+     const offset=key==="near"?.1:.5;
+     ctx.fillRect(X(i+offset),Y(v),(X(1)-X(0))*.38,Y(0)-Y(v));
+   });
+   else {ctx.globalAlpha=.52;for(const [t,age] of r.ages)ctx.fillRect(X(t/1000)-1,Y(age)-1,2.4,2.4);ctx.globalAlpha=1;}
+ }
+}
+for(const k of ["age","fps"]) $(k).onclick=()=>{
+ mode=k;for(const name of ["age","fps"])$(name).setAttribute("aria-pressed",String(k===name));draw();
+};
+$("budget").onchange=levels;$("which").onchange=draw;window.onresize=draw;draw();levels();
+</script></html>

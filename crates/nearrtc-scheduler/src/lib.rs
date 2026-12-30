@@ -12,6 +12,7 @@ mod health;
 mod impair;
 mod modes;
 mod policy;
+mod rate;
 mod sim;
 
 pub use adaptive::*;
@@ -25,6 +26,7 @@ pub use impair::{
 };
 pub use modes::{ModeDecision, ModeScheduler, SchedulingMode};
 pub use policy::{DirectFirstPolicy, ScheduleDecision};
+pub use rate::{DeliveryFeedback, RateController};
 pub use sim::{
     impairment_profile_for, run_mode_simulation, run_simulation, ModeSimConfig, ModeSimReport,
     PacketOutcome, SimConfig, SimEvent, SimEventKind, SimPacket, SimPath, SimReport, SplitMix64,

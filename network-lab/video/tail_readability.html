@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>弱网画质盲测 · NearRTC / TailRemote</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f2;color:#1a3135;font:16px/1.6 system-ui,sans-serif}
+main{max-width:1320px;margin:auto;padding:32px 22px}h1{margin:0;font-size:clamp(24px,4vw,36px)}
+p{margin:8px 0 18px;color:#486061}small{color:#376769;letter-spacing:1px}nav{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+button,select{border:1px solid #b6c9ca;background:white;padding:8px 12px;border-radius:8px;font:inherit;color:inherit;max-width:100%;cursor:pointer}
+button.primary{color:white;background:#11615c;border-color:#11615c}
+section{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
+article{background:white;box-shadow:0 2px 5px #11222312;border-radius:12px;overflow:hidden}
+h2{padding:12px 18px;font-size:17px;color:#154849;margin:0}a{float:right;font-size:14px;color:#387376}
+figure{margin:0;overflow:auto}svg{width:100%;display:block}footer{padding:12px 18px;font-size:14px}
+#verdict{padding:10px 0}output{font-size:15px}details{margin-top:20px;color:#375456}summary{cursor:pointer}
+@media(max-width:850px){section{grid-template-columns:1fr}main{padding:16px 12px}}
+</style><main>
+<small>NEARRTC　 /　 1080P　·　30 FPS 目标　·　240.7 ms 往返</small>
+<h1>左边的字和右边的画面，你更在意哪一个？</h1>
+<p>先试着读出代码里的标点和端口号，再切换到运动窗口，看能否辨认叶脉。每次换组会随机排列 A、B，查看不同区域时保持顺序。</p>
+<nav>
+<select aria-label="实验" id="pair"><option value="near">TailRemote 与 NearRTC 标准档</option><option value="long">TailRemote 与 NearRTC 长间隔档</option><option value="filtered">同一 TailRemote 编码器，开关预处理</option></select>
+<select aria-label="带宽" id="rate"><option value="1000">1 Mbps</option><option value="500">500 kbps</option></select>
+<select aria-label="轮次" id="run"><option value="1">第 1 轮</option><option value="2">第 2 轮</option></select>
+<select aria-label="时间" id="slot"><option value="90">滚动代码</option><option value="270" selected>运动纹理</option><option value="462">画面停住后</option></select>
+<select aria-label="视野" id="crop"><option value="text">静态文字</option><option value="scene">运动窗口</option><option value="both">完整画面</option></select>
+</nav>
+<section id="views"><article></article><article></article></section>
+<nav><button class="primary" id="show">揭晓方案与读数</button><button id="shuffle">重新打乱</button><output id="verdict"></output></nav>
+<details><summary>测试条件和读数说明</summary>
+<p>Linux 软件编码，4K 桌面缩到 1080p，同一 H.264 视频预算为链路上限的 75%。直接组使用原版 Linux sw_x264、TailRTC 与网页会话，测试程序提供固定输入、码率和信令。NearRTC 使用上一批对应轮次的原始截图。标准档关键帧间隔 1 秒，长间隔档为 4 秒且码率缓冲加倍。第三种实验给同一 TailRemote 编码器加上 NearRTC 的运动区预处理，只用于隔离算法效果。</p>
+<p>新帧率按 8 秒内校验通过的帧条码统计。文字 SSIM 只统计有边缘的窗口，右侧 SSIM 使用整个运动窗口，数值越高越接近 1080p 参考。OCR 错误率仅统计六行英文和数字。这些截图不能反映持续卡顿和输入延迟，也没有运行 Mac 的静止补帧策略。截图内的 NEARRTC 是测试素材的标题。</p>
+</details></main>
+<script>
+const rows=__ROWS__;
+const $=id=>document.getElementById(id);
+const labels={long:'NearRTC · 4 秒关键帧间隔',tail:'TailRemote · Linux',near:'NearRTC · 标准预处理',filtered:'TailRemote + 运动区预处理'};
+let swapped=false,opened=false;
+function update(){
+ const list=rows.filter(r=>r.kbps===$('rate').value*1 && r.run===$('run').value*1 && r.slot===$('slot').value);
+ const pair=['tail',$('pair').value].map(k=>list.find(r=>r.system===k));
+ if(swapped)pair.reverse();
+ const area={text:'48 128 552 750',scene:'864 120 1024 896',both:'0 0 1920 1080'}[$('crop').value];
+ document.querySelectorAll('article').forEach((el,i)=>{
+  const r=pair[i],name=i?'B':'A',src='data:image/png;base64,'+r.png;
+  el.innerHTML='<h2><a download="sample-'+name+'.png">原图 PNG</a>'+name+(opened?'　'+labels[r.system]:'')+'</h2>'+
+    '<figure><svg viewBox="'+area+'"><image width="1920" height="1080"/></svg></figure><footer></footer>';
+  el.querySelector('a').href=src;
+  el.querySelector('image').setAttribute('href',src);
+  el.querySelector('footer').textContent=opened?
+   '文字 SSIM '+r.text_ssim.toFixed(3)+'　右侧 SSIM '+r.detail_ssim.toFixed(3)+'　OCR 错误率 '+r.cer+'%　'+r.fps.toFixed(2)+' FPS　前向 '+Math.round(r.forward_kbps)+' kbps':'原图取自浏览器显示帧';
+ });
+ $('verdict').textContent='源时间　A '+(pair[0].id/60).toFixed(3)+' s　B '+(pair[1].id/60).toFixed(3)+' s';
+ $('show').textContent=opened?'隐藏结果':'揭晓方案与读数';
+}
+function shuffle(){swapped=Math.random()<.5;opened=false;update()}
+for(const name of ['pair','rate','run'])$(name).onchange=shuffle;
+for(const name of ['slot','crop'])$(name).onchange=update;
+$('show').onclick=()=>{opened=!opened;update()};$('shuffle').onclick=shuffle;shuffle();
+</script></html>

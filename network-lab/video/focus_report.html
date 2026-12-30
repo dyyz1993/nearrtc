@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NearRTC 文字清晰度对照</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f4f5;color:#142e39;font:15px/1.55 system-ui,sans-serif}
+main{max-width:1320px;margin:auto;padding:32px 20px 48px}h1{font-size:clamp(25px,3.5vw,38px);letter-spacing:-1px;margin:6px 0}
+p{margin:8px 0;color:#475d68}header{font-weight:750;letter-spacing:2px;color:#007765;font-size:12px}
+.controls{display:flex;flex-wrap:wrap;gap:12px 22px;margin:26px 0 18px}
+select,button{font:inherit;cursor:pointer;border:1px solid #cbd6d9;background:white;color:inherit;padding:7px 12px;border-radius:7px;max-width:100%}
+label select{margin-left:6px}button[aria-pressed=true]{background:#143847;color:white;border-color:#143847}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+article{background:white;border-radius:14px;overflow:hidden;box-shadow:0 2px 9px #173b4510}
+h2{font-size:18px;margin:0 0 10px}article>div{padding:17px 20px}
+#b h2{color:#007964}.figures{display:flex;gap:15px;flex-wrap:wrap}
+strong{font:650 22px system-ui;font-variant-numeric:tabular-nums}small{display:block;color:#54717b}
+img{width:100%;display:block}article .crop{padding:0;overflow:auto;background:#fff}
+.crop img{width:100%;min-width:490px}
+h3{margin:25px 0 9px;font-size:16px}
+article a{color:#007964;text-decoration:none;float:right}
+#compare{width:100%;border-radius:8px;margin:10px 0;cursor:zoom-in}
+#compare.expanded{width:1920px;max-width:none;cursor:zoom-out}
+#zoom{overflow:auto}footer{border-top:1px solid #d5e0e4;padding-top:15px}
+@media(max-width:800px){.grid{grid-template-columns:1fr}main{padding:20px 12px}article>div{padding:14px}}
+</style>
+<main>
+<header>NEARRTC　 /　 4K → 1080P　 /　 30 FPS</header>
+<h1>带宽不够时，文字还能看清吗？</h1>
+<p>同一段桌面、相同编码预算，浏览器接收端原帧。左侧文字保持静止，右侧先滚动代码，再播放自然纹理，最后停住。</p>
+<div class="controls">
+<label>对照组<select id="trial"></select></label>
+<label>画面<select id="slot"><option value="90">1.5 秒 · 滚动代码</option><option value="270" selected>4.5 秒 · 自然纹理</option><option value="462">7.7 秒 · 停止运动</option></select></label>
+</div>
+<div class="grid"><article id="a"></article><article id="b"></article></div>
+<h3>完整画面　<button id="direct">直接降码率</button> <button id="mosaic">运动区马赛克</button></h3>
+<p>切换按钮比较同一位置。点击大图可查看原尺寸。画面顶部的条码用于校验帧编号。</p>
+<div id="zoom"><img id="compare" alt="接收端完整画面"></div>
+<footer>
+<p>每轮 8 秒，模拟往返 240.7 毫秒，H.264 单码流。标准组关键帧间隔 1 秒，长间隔组为 4 秒且码率缓冲加倍。两种方案均把目标视频码率设为链路带宽的 75%。</p>
+<p>新帧率按可校验的帧编号计算。低码率可能使编号无法识别。正文 SSIM 来自整轮接收码流里有笔画和边缘的采样区域，取值越高越接近编码前的 1080p 参考。字符错误率只测当前截图中的六行英文和数字，越低越好。数据属于所选单轮。</p>
+</footer>
+</main>
+<script>
+const data=__DATA__;
+const $=id=>document.getElementById(id);
+for(const key of Object.keys(data).sort((a,b)=>a.split('-')[0]===b.split('-')[0]?a.split('-')[1]-b.split('-')[1]:a.startsWith('trials')?-1:1)){
+ const [type,rate,rep]=key.split('-');
+ $('trial').add(new Option((+rate/1000)+' Mbps · '+(type==='long'?'长间隔':'标准')+' · 第 '+rep.slice(1)+' 轮',key));
+}
+$('trial').value='trials-1000-r1';
+let chosen='mosaic';
+const metric=(value,name)=>'<span><strong>'+value+'</strong><small>'+name+'</small></span>';
+function show(){
+ const pair=data[$('trial').value],slot=$('slot').value;
+ for(const side of ['direct','mosaic']){
+  const entry=pair[side],isA=side==='direct',host=$(isA?'a':'b');
+  const capture=entry.img[slot];
+  if(!capture){host.textContent='该窗口没有可验证截图';continue}
+  const [src,time]=capture;
+  const label=isA?'直接降低码率':'运动区马赛克 · '+entry.block+' 像素';
+  host.innerHTML='<div><a download="'+entry.trial+'.'+slot+'.png">下载 PNG</a><h2>'+label+'</h2><div class="figures">'+
+    metric(Number(entry.fps).toFixed(2),'新帧 / 秒')+metric(Number(entry.rx_text_ssim).toFixed(3),'正文 SSIM')+
+    metric(entry['cer_'+slot]+'%','字符错误率')+'</div><p>'+time+' 秒截图　·　前向平均 '+Math.round(entry.forward_kbps)+' kbps</p></div>'+
+    '<div class="crop"><svg viewBox="48 128 536 746" style="width:100%;min-width:480px;display:block"><image width="1920" height="1080"/></svg></div>';
+  host.querySelector('image').setAttribute('href',src);
+  host.querySelector('a').href=src;
+ }
+ for(const side of ['direct','mosaic']) $(side).setAttribute('aria-pressed',side===chosen);
+ const source=pair[chosen].img[slot];$('compare').hidden=!source;
+ if(source)$('compare').src=source[0];
+}
+for(const id of ['trial','slot'])$(id).onchange=show;
+for(const id of ['direct','mosaic'])$(id).onclick=()=>{chosen=id;show()};
+$('compare').onclick=()=>$('compare').classList.toggle('expanded');
+show();
+</script></html>

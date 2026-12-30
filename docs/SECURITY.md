@@ -105,21 +105,35 @@ Design points:
 - **Codec/media parsing** — SDP, DTLS, SRTP, RTP payloads and browser
   interop surfaces are out of scope entirely; the lab simulates and
   records, it does not terminate media.
-- **Network-facing DoS** — the lab does not open sockets; flooding
-  defenses of any relay or endpoint are their own systems' concern.
+- **Network-facing DoS** — the metadata tools do not open sockets. The
+  separate video experiment uses UDP endpoints on trusted networks. It
+  checks per-direction, per-path HMACs and a 128-packet replay window
+  before fragment reassembly, then AES-GCM on complete access units. Packet
+  headers, sizes and timing are visible. Peer changes require authenticated
+  return reachability. Packet floods can still exhaust host resources.
+  Never expose these endpoints to untrusted networks. Use a fresh session
+  key for every run, including restarts. See [roaming](../network-lab/video/ROAMING.md).
+  The optional [restart supervisor](../network-lab/video/RESUMPTION.md)
+  keeps a separate pairing secret across restarts of the authorized pair.
+  It authenticates directory exchanges, derives a new traffic key for
+  each epoch and requires a trusted directory. Addresses and timings are
+  visible. Deploy only in an isolated private test network.
 
 ## Dependency and license inventory
 
-`crates/Cargo.lock` contains exactly three packages — the workspace
-crates — and no third-party code, transitively or otherwise. There are
-currently **no third-party runtime dependencies**, no third-party
-dev-dependencies, and no third-party build scripts. The fuzz suite adds
-none either (its generator is a hand-rolled xorshift64*).
+The Rust video transport uses socket2 to size UDP receive queues. Cargo
+locks its Unix dependency libc and Windows dependencies windows-sys and
+windows-link (MIT OR Apache-2.0). The transport uses ring 0.17.14
+(Apache-2.0 AND ISC) for HKDF, HMAC and system randomness. See Cargo.lock
+for platform-specific and build dependencies. The Python video lab dependencies are
+listed separately in `network-lab/video/requirements.txt`.
+The EU240 simulation additionally uses the optional Python package zfec
+1.6.0.0 (GPL-2+). It is outside the Rust build and live transport.
 
 | Package | Version | License | Dependencies |
 | --- | --- | --- | --- |
 | `nearrtc-core` | 0.1.0 | Apache-2.0 | none |
-| `nearrtc-netlab` | 0.1.0 | Apache-2.0 | `nearrtc-core`, `nearrtc-scheduler` (path deps, this workspace) |
+| `nearrtc-netlab` | 0.1.0 | Apache-2.0 | `nearrtc-core`, `nearrtc-scheduler`, `socket2`, `ring` |
 | `nearrtc-scheduler` | 0.1.0 | Apache-2.0 | `nearrtc-core` (path dep, this workspace) |
 
 All three inherit the workspace license (`Apache-2.0` in

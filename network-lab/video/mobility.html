@@ -1,0 +1,212 @@
+<!doctype html>
+<meta charset="utf-8">
+<div id="stage" tabindex="0"><video id="screen" autoplay muted playsinline></video></div>
+<video id="near" autoplay muted playsinline></video>
+<div id="panel"></div><div id="connection"></div><button id="sound"></button>
+<script type="module">
+import {initSession} from './session.js';
+
+const qhd = new URLSearchParams(location.search).has("qhd");
+const view = new URLSearchParams(location.search).get('view');
+const fps = qhd ? 60 : 30;
+if (qhd) {
+  for (const video of document.querySelectorAll("video")) {
+    video.style.cssText = "position:absolute;top:0;left:0;width:768px;height:432px";
+  }
+}
+const noop = () => {};
+const clock = () => performance.timeOrigin + performance.now();
+const log = window.log = {near: [], tail: [], states: [], errors: []};
+const stats = log.stats = {decoded:[], callbacks:0, lastPresented:0, writes:0, invalid:0, samples:[], trimmed:0, frameRead:[], dropped:0};
+const error = e => log.errors.push([clock(),String(e)]);
+const viewer = initSession({
+  getHost: () => ({name: 'lab', codecs: ['H264']}),
+  getDisplay: () => ({id: 'lab', pixelWidth: qhd ? 2560 : 640, pixelHeight: qhd ? 1440 : 360}),
+  getPrefs: () => ({codec: 'H264', fps, audio: false}),
+  getOfferFps: () => fps, refreshSound: noop, scheduleHide: noop, onFirstFrame: noop,
+  getInput: () => ({releaseAll:noop}), onDisplayChange: () => noop,
+  overlay: {resetHud:noop, clearSlowConnect:noop, startSlowConnectDiag:noop,
+    showConnection: (msg, failed, why) => { if (failed) error(why?.error || msg); }},
+});
+let prev = '';
+setInterval(() => {
+  const state = viewer.current?.pc.connectionState || 'absent';
+  if (prev !== state) log.states.push([clock(), state]);
+  prev = state;
+}, 20);
+
+// Both pipelines end in a real HTML video element. Read complementary
+// black/white cells from displayed pixels, independent of RTP timestamps.
+function watch(video, frames) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = 32;
+  const ctx = canvas.getContext('2d', {willReadFrequently: true});
+  async function present(now, meta) {
+    video.requestVideoFrameCallback(present);
+    if (!video.videoWidth) return;
+    stats.callbacks++;
+    stats.lastPresented=meta.presentedFrames;
+    stats.dropped=video.getVideoPlaybackQuality().droppedVideoFrames;
+    const stamp = clock();
+    if (qhd) {
+      if (!window.multisize && (video.videoWidth !== 2560 || video.videoHeight !== 1440)) return error("incorrect dimensions");
+      const bits = new Uint8Array(36), sample=[];
+      let snapshot;
+      if (view && view !== 'legacy') {
+        if (video.readyState < 2) return;
+        let frame;
+        try {frame = new VideoFrame(video);} catch(e) {
+          if (e.name === 'InvalidStateError' || e.message.includes('Invalid source state')) { stats.invalid++; return; }
+          return error(e);
+        }
+        try {
+          const w=frame.displayWidth,h=frame.displayHeight;
+          const bands=window.probePixels ? [0,1,2,3,4] : [0];
+          const rows=await Promise.all(bands.map(async band=>{
+            const y=band ? 2*Math.floor(h*band/10) : 2*Math.floor(h/144);
+            const opt={rect:{x:0,y,width:w,height:2}};
+            const bytes=new Uint8Array(frame.allocationSize(opt));
+            const [layout]=await frame.copyTo(bytes,opt);
+            return bytes.subarray(layout.offset);
+          }));
+          if(window.grabDesktop){
+            if (w!==1920 || h!==1080 || frame.format!=='I420') return error('expected 1080p I420');
+            snapshot=frame.clone();
+          }
+          const size = /^(RGB|BGR)/.test(frame.format) ? 4 : 1;
+          for(let i=0;i<36;i++)
+            bits[i]=Number(rows[0][size*Math.floor((i+.5)*w/36)]>127);
+          if (window.probePixels) {
+            sample.push(w,h,frame.format);
+            for (const row of rows.slice(1))
+              for(let i=0;i<32;i++) sample.push(row[size*Math.floor((i+.5)*w/32)]);
+          }
+        } catch(e) { snapshot?.close(); error(e); return; }
+        finally {frame.close();}
+      } else {
+        ctx.drawImage(video,0,0,2560,40,0,0,36,1);
+        const row = ctx.getImageData(0,0,36,1).data;
+        for(let i=0;i<36;i++) bits[i]=Number(row[4*i]>127);
+      }
+      stats.frameRead.push(+(clock()-stamp).toFixed(2));
+      if (bits[0] || !bits[1] || !bits[34] || bits[35]) {snapshot?.close();return;}
+      const bytes = [0,1,2,3].map(i=>bits.slice(2+i*8,10+i*8).reduce((x,b)=>2*x+b,0));
+      let crc = 0;
+      for (const byte of bytes.slice(0,3)) {
+        crc ^= byte;
+        for(let j=0;j<8;j++) crc = ((crc<<1)^((crc&128)?7:0))&255;
+      }
+      if (bytes[0]>>4 !== 10 || crc!==bytes[3]) {snapshot?.close();return;}
+      const id = bytes[1]*256+bytes[2];
+      if(snapshot) {
+        if(window.settleProbe && id!==frames.at(-1)?.[1]){
+          try {await window.settleProbe(snapshot,id);}
+          catch(e){error(e);}
+        }
+        if(window.retainLast && id>=660){
+          // Keep just the last displayed long-hold image, encode it at teardown.
+          captures.get("last")?.frame.close();
+          captures.set("last",{id,frame:snapshot.clone()});
+        }
+        const slot=(window.snapshotSlots || [90,270,462]).find(t=>id>=t && id<t+30 && !captures.has(t));
+        if(slot!==undefined) {
+          captures.set(slot,{id,frame:snapshot});
+        } else snapshot.close();
+      }
+      if (id !== frames.at(-1)?.[1]) {
+        frames.push([stamp,id]);
+        if(sample.length) stats.samples.push([id,...sample]);
+      }
+      return;
+    }
+    ctx.drawImage(video,0,0);
+    const row = ctx.getImageData(0,16,640,1).data;
+    let number = 0;
+    for (let i=0;i<16;i++) {
+      const a = row[(40*i+10)*4], b = row[(40*i+30)*4];
+      if (Math.abs(a-b)<100) return;
+      number = number*2 + Number(a>b);
+    }
+    if (number !== frames.at(-1)?.[1]) frames.push([stamp,number]);
+  }
+  video.requestVideoFrameCallback(present);
+}
+// Retain the original presented frames, defer PNG conversion until playback ends.
+const captures=new Map();
+window.desktopPNGs=()=>{
+  const out=[];
+  for (const [slot,{id,frame}] of captures) {
+    const canvas=document.createElement('canvas');
+    canvas.width=frame.displayWidth;
+    canvas.height=frame.displayHeight;
+    canvas.getContext('2d').drawImage(frame,0,0);
+    out.push([slot,id,canvas.toDataURL('image/png').split(',')[1]]);
+    frame.close();
+  }
+  captures.clear();
+  return out;
+};
+watch(document.querySelector('#screen'),log.tail);
+const near = document.querySelector('#near');
+watch(near,log.near);
+const track = new MediaStreamTrackGenerator({kind:'video'});
+const writer = track.writable.getWriter();
+near.srcObject = new MediaStream([track]);
+const queue=[];
+const useLatest=new URLSearchParams(location.search).has("latest");
+let readyAt=0,playing=false,lastDraw=0,catchUpUntil=0;
+function write(frame) {
+  stats.writes++;
+  writer.write(frame).catch(error).finally(()=>frame.close());
+}
+function tick(now) {
+  requestAnimationFrame(tick);
+  if (!queue.length) return;
+  if (!playing && queue.length<5 && now<readyAt) return;
+  if((window.latestMotion || useLatest) && playing) {
+    // A recovered reference can release several decode batches. Keep the
+    // newest complete output on each display refresh during catch-up.
+    // No compressed input or reference picture is discarded.
+    if(now-lastDraw>165 || queue.length>=6) catchUpUntil=now+165;
+    if(now<catchUpUntil){
+      while(queue.length>1){
+        queue.shift().close();
+        stats.trimmed++;
+      }
+    }
+  }
+  lastDraw=now;
+  playing=true;
+  write(queue.shift());
+}
+if (view==='paced') requestAnimationFrame(tick);
+const decoder = new VideoDecoder({
+  output: frame => {
+    stats.decoded.push([+clock().toFixed(2),Math.round(frame.timestamp*fps/1e6)]);
+    if(view!=='paced') return write(frame);
+    // Avoid accumulating startup latency behind a large first keyframe.
+    if(window.fastStart && !playing && !queue.length && stats.writes===0){
+      // Prime the media track before the first scheduled presentation.
+      // The clone has the same ID, and is never a second scored frame.
+      write(frame.clone());
+      readyAt=performance.now()+22;
+    }
+    if(!queue.length && !playing && !window.fastStart) readyAt=performance.now()+80;
+    if (queue.length>=(window.motionReplay?18:7)) {
+      queue.shift().close();
+      stats.trimmed++;
+    }
+    queue.push(frame);
+  },error,
+});
+decoder.configure({codec:new URLSearchParams(location.search).has('main')?'avc1.4D4028':qhd?'avc1.42C033':'avc1.42E01F',optimizeForLatency:true});
+window.pushNear = ([id,key,payload]) => {
+  const data = Uint8Array.fromBase64 ? Uint8Array.fromBase64(payload) : Uint8Array.from(atob(payload),c=>c.charCodeAt(0));
+  decoder.decode(new EncodedVideoChunk({data,type:key?'key':'delta',timestamp:Math.round(id*1e6/fps)}));
+};
+window.begin = () => {
+  if (qhd) document.querySelector('#near').hidden=true;
+  return viewer.connect();
+};
+</script>

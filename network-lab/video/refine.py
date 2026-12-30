@@ -1,0 +1,213 @@
+"""Single-stream desktop policy. All rates are in kbit/s, clocks in seconds."""
+
+import math
+import time
+from queue import Empty, SimpleQueue
+
+
+class Refinement:
+    """The network loop posts feedback. Only the encoder thread changes policy."""
+
+    def __init__(
+        self,
+        trace=None,
+        clock=time.monotonic,
+        *,
+        quick=False,
+        replay=False,
+        latest=False,
+        refill_kbps=135,
+    ):
+        if not 1 <= refill_kbps <= 135:
+            raise ValueError("refill rate must be 1..135 kbps")
+        self.refill_kbps = refill_kbps
+        self.latest = latest
+        replay = replay or latest
+        self.quick = quick or replay
+        self.replay = replay
+        self.clock = clock
+        self.feedback = SimpleQueue()
+        self.trace = trace
+        self.previous = None
+        self.last_sample = self.last_ack = -math.inf
+        self.floor = math.inf
+        self.high = 0
+        self.fast = False
+        self.capacity = 500
+        self.phase = None
+        # Leave some of a narrow link free for replaying missing deltas.
+        self.base_rate = 245 if replay else 265
+        self.motion_rate = 235 if latest else self.base_rate
+        self.current = (self.base_rate, self.base_rate * 4 // 5)
+        self.sent = 0
+        self.extra = 0
+        self.busy_until = 0
+        self.large = False
+        self.finish = 0
+        self.credit_at = 0.0
+        self.last_pulse = -math.inf
+
+    def report(self, ms, total, age, sample=0):
+        self.feedback.put((ms, total, age, sample, self.clock()))
+
+    def poll(self):
+        while True:
+            try:
+                ms, total, age, sample, now = self.feedback.get_nowait()
+            except Empty:
+                break
+            self.last_pulse = now
+            if self.previous is not None:
+                stamp, amount = self.previous
+                if total < amount or ms < stamp:
+                    self.fast = False
+                    self.credit_at = now
+                    self.floor = math.inf
+                    self.high = 0
+                    self.capacity = 500
+                elif total == amount:
+                    # Heartbeats during a hold do not measure queue delay.
+                    continue
+            self.previous = (ms, total)
+            self.last_ack = now
+            self.floor = min(self.floor, age)
+            if sample:
+                self.last_sample = now
+                self.capacity = max(150, min(sample, 12000))
+            if (sample and sample < 1050) or (
+                self.phase in ("motion", "recovered") and age > self.floor + 0.16
+            ):
+                self.high = 0
+                self.fast = False
+            elif sample >= 1500:
+                self.high += 1
+                if self.high >= 2:
+                    self.fast = True
+            elif sample:
+                self.high = 0
+        now = self.clock()
+        if now - self.last_sample > 1.6 or now - self.last_ack > 0.85:
+            self.high = 0
+            self.fast = False
+        return now
+
+    def configure(self, codec, tick, phase, rate, buffer):
+        if self.current != (rate, buffer):
+            codec.bit_rate = codec.max_bit_rate = rate * 1000
+            codec.rc_buffer_size = buffer * 1000
+            self.current = (rate, buffer)
+        if self.phase != phase and self.trace is not None:
+            self.trace.append([tick, phase, self.capacity, rate])
+        self.phase = phase
+
+    def active(self, codec, tick):
+        self.poll()
+        self.sent = self.extra = 0
+        self.busy_until = 0
+        rate = min(4500, int(self.capacity * 0.45)) if self.fast else self.base_rate
+        if not self.fast and tick:
+            rate = self.motion_rate
+        self.configure(codec, tick, "recovered" if self.fast else "motion", rate, rate * 4 // 5)
+        return rate
+
+    def idle(self, encoder, tick, refresh):
+        now = self.poll()
+        if not self.sent:
+            if self.quick and not refresh and tick - encoder.changed_at < 3:
+                return False
+            self.large = encoder.filter.fraction > 0.32
+        if refresh:
+            self.sent = self.extra = 0
+            self.busy_until = 0
+        first = not self.sent
+        # Keep the pause guard separate from pacing subsequent pictures.
+        if not first and now < self.busy_until:
+            return False
+        slow = (
+            self.quick
+            and not self.fast
+            and (
+                (self.sent >= 8 or self.extra >= 35_000)
+                if self.large
+                else (self.sent >= 12 or self.extra >= 20_000)
+            )
+        )
+        # A confirmed still screen needs a small dependent picture before
+        # the hold expires. Avoid throwing away detail with a periodic IDR.
+        if (
+            self.quick
+            and not first
+            and tick - encoder.last_sent >= 270
+            and now - self.last_pulse <= 0.85
+        ):
+            self.configure(encoder.codec, tick, "maintain", 265, 212)
+            self.sent += 1
+            return True
+        if not first and now - (self.last_pulse if slow else self.last_ack) > 0.85:
+            return False
+        if first:
+            settings = (265, 212) if self.phase == "repair" else self.current
+            self.configure(encoder.codec, tick, "clean", *settings)
+            if refresh:
+                self.configure(encoder.codec, tick, "reset", 265, 212)
+        elif self.fast:
+            # A higher VBV permits detail-rich P pictures. Account for each
+            # actual packet below, independently of this encoder target.
+            # Small changes saturate much sooner. Avoid carrying an entire
+            # texture budget into a sudden link downgrade.
+            budget, pictures = (276_000, 48) if self.large else (55_000, 10)
+            if self.extra >= budget or self.sent >= pictures:
+                return False
+            self.configure(encoder.codec, tick, "detail", 5000, 1200)
+        elif slow:
+            # Spend spare capacity only after the initial burst has been
+            # paid for. A live hold confirms the path even without new data.
+            if (
+                now < self.credit_at
+                or self.sent >= 42
+                or self.extra >= (210_000 if self.large else 50_000)
+            ):
+                return False
+            self.configure(encoder.codec, tick, "gradual", 3000 if self.large else 1000, 850)
+        elif self.large and self.quick:
+            self.configure(encoder.codec, tick, "texture", 2300, 850)
+        elif self.large:
+            if self.sent >= 7 or self.extra >= 28_000:
+                return False
+            self.configure(encoder.codec, tick, "texture", 2450, 850)
+        else:
+            if self.sent >= 12 or self.extra >= 20_000:
+                return False
+            self.configure(encoder.codec, tick, "text", 265, 212)
+        self.sent += 1
+        return True
+
+    def charge(self, length):
+        now = self.clock()
+        if self.quick:
+            # Charge both motion and refinement. Bound accumulated debt
+            # during a long drag, and never bank credit from a long pause.
+            cost = (length * 1.4 + 350) * 8 / min(self.capacity * 270, self.refill_kbps * 1000)
+            due = max(now, self.credit_at) + cost
+            # Once gradual sending starts, pay for the whole picture even
+            # when the refill allowance is below one picture per six seconds.
+            self.credit_at = due if self.phase in ("gradual", "maintain") else min(now + 6, due)
+        if not self.sent:
+            return
+        # Estimate headers and parity conservatively, with no carried credit
+        # after silence. Motion always cancels pending idle work.
+        if self.sent > 1:
+            self.extra += length
+        rate = min(self.capacity, 6000 if self.fast else 500)
+        delay = (length * 1.4 + 350) * 8 / (rate * 1000)
+        if self.sent == 1:
+            self.finish = now + delay
+            guard = 0.18 if self.fast else (0.39 if self.large else 0.49)
+            if self.quick:
+                guard = 0.09 if self.large or self.fast else 0.16
+            self.busy_until = now + max(delay, guard)
+        else:
+            self.finish = max(self.finish, now) + delay
+            # Keep the link busy across clock quantization while bounding
+            # the allowed queue to less than three ticks.
+            self.busy_until = self.finish - 0.08

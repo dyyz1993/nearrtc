@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>弱网与画面恢复 · NearRTC</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#182e3d;background:#f2f5f5;font:15px/1.65 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1240px;margin:auto;padding:32px 4% 60px}
+h1,h2,h3,p{margin:0 0 10px}h1{font-size:clamp(28px,4vw,42px);letter-spacing:-.04em}h2{margin-top:28px;font-size:21px}
+p,figcaption{color:#526779}small{color:#086856;letter-spacing:.13em;font-weight:700}
+header,nav,.actions{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+nav{justify-content:flex-start;margin:24px 0 16px}
+button,select{font:inherit;border:1px solid #c0cfd5;color:inherit;cursor:pointer;border-radius:6px;background:white;padding:7px 14px}
+button[aria-selected=true]{background:#16394d;color:white;border-color:#16394d}
+section,article{background:white;border:1px solid #dce5e7;padding:18px;border-radius:10px}
+section{margin-bottom:20px}article h3{font-size:16px}
+.grid{display:grid;gap:15px;grid-template-columns:repeat(auto-fit,minmax(min(375px,100%),1fr))}
+.scroll{overflow:auto}table{width:100%;white-space:nowrap;border-collapse:collapse;font-size:14px}
+td,th{text-align:right;padding:12px 7px;border-bottom:1px solid #e1e8eb}td:first-child,th:first-child{text-align:left}
+th{color:#496172;font-weight:500}tbody tr:first-child{background:#edf9f5;font-weight:bold}tr:last-child td{border:0}
+em{font-style:normal;color:#006953}i{display:inline-block;width:.67em;height:.67em;border-radius:50%;margin-right:5px}
+svg,img{display:block;width:100%}svg text{fill:#557080;font-size:12px}
+#legend{font-size:14px;margin-bottom:12px;display:flex;gap:16px;flex-wrap:wrap}
+#steps{margin:12px 0 20px;font-size:14px}
+figure{margin:0}figcaption{margin:7px 0;font-size:14px}
+.crop{width:100%;overflow:auto;height:204px}.crop img{width:1920px;margin:-667px 0 0 -45px}
+img{cursor:zoom-in}dialog{border:0;padding:0;max-width:96vw;max-height:94vh}dialog img{width:1920px;cursor:zoom-out}dialog::backdrop{background:#112637e8}
+footer{border-top:1px solid #cfdbdf;margin-top:28px;padding-top:18px;font-size:14px}
+</style>
+<main>
+<small>NEARRTC　/　DESKTOP LAB　·　1080P30</small>
+<h1>断线之后，字还能看清吗？</h1>
+<p>4K 输入经单路 H.264 软件编码，在 Chromium 读取实际呈现的画面。模拟往返 240.7 ms、1% 随机丢包。弱网限速 500 kbps。</p>
+<nav id="nets"></nav>
+<section>
+<header><h3 id="case"></h3><label>查看 <select id="round"></select></label></header>
+<p id="fit"></p>
+<div class="scroll"><table>
+<thead><tr><th>发送方式</th><th>前向 kbps</th><th>双向 kbps</th><th>变化 FPS</th><th>及时 FPS</th><th>运动中文字</th><th>首张文字</th><th>首张 ms</th><th>帧龄 P95 ms</th></tr></thead>
+<tbody id="rows"></tbody></table></div>
+</section>
+<h2>停手以后，多久恢复细节？</h2>
+<p>越接近 1，画面越接近未打码的 1080p 输入。虚线处为 0.90，连续保持 200 毫秒才计为恢复高清。曲线随新帧更新，横线表示上一帧仍在显示。</p>
+<div id="legend"></div>
+<div class="grid" id="charts"></div>
+<p id="steps"></p>
+<section class="scroll"><table>
+<thead><tr><th>发送方式</th><th>代码达标</th><th>代码耗时</th><th>复杂画面 1 s</th><th>2 s</th><th>5 s</th><th>复杂画面达标</th><th>复杂画面耗时</th></tr></thead>
+<tbody id="restore"></tbody></table></section>
+<header><h2>接收画面对照</h2><select id="photo"><option value="letters">第一次瞬断后继续操作</option><option value="weak">第二次瞬断后保持弱网</option><option value="recovered">链路恢复到 3 Mbps</option></select></header>
+<p id="caption"></p>
+<div class="grid" id="pictures"></div>
+<footer>
+<p>每轮 11 秒，含 3.5 秒操作与 7.5 秒静止。统计限速点实际传输的 IPv4 / UDP 流量，包含丢包、纠错、补传和反向反馈。起止流量计入分子。各方案共用素材、时间轴和种子，实际丢失的帧可能不同。</p>
+<p>变化 FPS 只计算运动期间右侧内容发生足够变化的独立帧。及时 FPS 另要求呈现时帧龄不超过 350 ms。文字使用左侧静态边缘 SSIM。首张取两次停手对应帧或更新帧中最早呈现的一张，两段取平均。瞬断结束在停手后 70 ms。帧龄包含软件编码、网络与播放等待。</p>
+<p>汇总表展示各轮算术平均，达标耗时只对成功轮次求均值。曲线为逐时刻已显示样本的均值。弱网三组对照复用上一轮记录，带宽恢复场景全部重跑。TailRemote 使用 aeb64bb 的 Linux x264、TailRTC 与网页端，复现六次补帧，采集与信令由模拟器替代。实验不涵盖真实跨机、苹果硬编或长期运行。</p>
+</footer>
+</main>
+<dialog><img alt="接收端原尺寸画面"></dialog>
+<script>
+const groups=__GROUPS__, photos=__PHOTOS__;
+const $=id=>document.getElementById(id);
+const labels={auto:'自动切换',eco:'固定省流',lean:'持续补帧',tail:'TailRemote'};
+const colors={auto:'#007966',eco:'#c16617',lean:'#4168bd',tail:'#8156a1'};
+const networks={handoff:'两次瞬断',random:'随机丢包',recovery:'带宽恢复'};
+const modes=Object.keys(labels);
+const dot=m=>'<i style="background:'+colors[m]+'"></i>'+labels[m];
+const average=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:null;
+const fmt=(n,k=3)=>n==null?'—':n.toFixed(k);
+const phase={motion:'弱网运动',recovered:'宽带运动',clean:'去除马赛克',text:'补文字',texture:'补纹理',detail:'补高清',reset:'关键帧'};
+let net='handoff';
+$('legend').innerHTML=modes.map(m=>'<span>'+dot(m)+'</span>').join('');
+function chart(all,scene,limit){
+ const W=488,H=248,left=40,base=213,x=t=>left+420*t/limit,y=v=>base-191*v;
+ let html='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="停止后 SSIM">';
+ for(let n of [0,.25,.5,.75,.9,1])html+='<path stroke="'+(n===.9?'#6c8b90':'#e2eaed')+'" stroke-dasharray="'+(n===.9?'4 3':'none')+'" d="M40 '+y(n)+'H460"/><text x="33" y="'+(y(n)+4)+'" text-anchor="end">'+n+'</text>';
+ for(let i=0;i<=5;i++)html+='<text x="'+x(limit*i/5)+'" y="235" text-anchor="middle">'+(limit*i/5000)+'s</text>';
+ for(let m of [...modes].reverse()){
+   const traces=all.map(p=>p[m].curves[scene]),times=[...new Set(traces.flat().map(a=>a[0]).concat([limit]))].sort((a,b)=>a-b);
+   let d='';
+   for(let t of times){
+     const v=average(traces.map(a=>a.findLast(p=>p[0]<=t)?.[1]).filter(Number.isFinite));
+     if(v!==null)d+=(d?'H'+x(t)+'V'+y(v):'M'+x(t)+' '+y(v));
+   }
+   html+='<path d="'+d+'" stroke="'+colors[m]+'" stroke-width="'+(m==='auto'?3:2)+'" fill="none"/>';
+ }
+ return '<article><h3>'+(scene==='code'?'滚动代码':'复杂画面 · 树叶')+'</h3>'+html+'</svg></article>';
+}
+function draw(){
+ const all=Object.entries(groups).filter(([k,g])=>g.auto.network===net&&(!$('round').value||k===$('round').value)).map(e=>e[1]);
+ const n=all.length;
+ $('case').textContent=({handoff:'两次 120 ms 前向断流，分别跨过代码和树叶停止时刻',random:'仅 1% 随机丢包，链路维持 500 kbps',recovery:'第二次停手 100 ms 后，带宽从 500 kbps 升至 3 Mbps'})[net];
+ $('fit').textContent='前向、双向流量均相差不超过 10% 的轮次　'+['eco','lean','tail'].map(m=>labels[m]+' '+all.filter(p=>p.auto['match_'+m]).length+'/'+n).join('　');
+ $('rows').innerHTML=$('restore').innerHTML='';
+ for(const m of modes){
+   const list=k=>all.map(g=>g[m][k]).filter(Number.isFinite);
+   const show=(k,p)=>fmt(average(list(k)),p);
+   const count=k=>list(k).length+'/'+n;
+   const time=k=>list(k).length?show(k,0)+' ms':'—';
+   const row=a=>'<tr><td>'+dot(m)+'</td>'+a.map(v=>'<td>'+v+'</td>').join('')+'</tr>';
+   $('rows').innerHTML+=row([show('forward',1),show('total',1),show('changed_fps',2),show('timely_fps',2),show('text'),show('first_text'),show('first_ms',0),show('age_p95_ms',0)]);
+   $('restore').innerHTML+=row([count('code_ms'),time('code_ms'),show('texture_at_1000'),show('texture_at_2000'),show('texture_end'),count('texture_ms'),time('texture_ms')]);
+ }
+ $('charts').innerHTML=chart(all,'code',2500)+chart(all,'texture',5000);
+ $('steps').textContent=n===1?'发送端切换记录　'+all[0].auto.steps.map(([tick,p,rate])=>(tick/30).toFixed(2)+' s '+phase[p]+' ('+rate+' kbps)').join('　'):'切换到单轮记录，可以查看发送端切换的时间和当时估计的链路速率。';
+}
+function setNet(name){
+ net=name;
+ $('nets').innerHTML=Object.entries(networks).map(([k,t])=>'<button data-net="'+k+'" aria-selected="'+(k===net)+'">'+t+'</button>').join('');
+ $('round').innerHTML='<option value="">全部轮次</option>'+Object.entries(groups).filter(([_,p])=>p.auto.network===net).map(([k,p])=>'<option value="'+k+'">种子 '+p.auto.seed+'</option>').join('');
+ draw();
+}
+function showPhotos(){
+ const key=$('photo').value,letters=key==='letters';
+ $('caption').textContent='固定示例取种子 91，独立于上方筛选。'+(letters?'第一段瞬断后，第二段运动中的静态文字。按原尺寸显示局部，可左右滚动。':'第二次停手后，展示 NearRTC 在 11 秒内最后呈现的一帧与 TailRemote 在约 10 秒时的截图。')+' 点击查看原尺寸大图。';
+ $('pictures').innerHTML=modes.map(m=>{
+   let d=photos[key][m];
+   return '<figure><div class="'+(letters?'crop':'')+'"><img alt="'+labels[m]+'接收画面" src="data:image/png;base64,'+d.data+'"></div><figcaption>'+dot(m)+' · '+d.origin+' · '+(d.ms/1000).toFixed(2)+' s'+(letters?'':' · SSIM '+fmt(d.right))+'</figcaption></figure>';
+ }).join('');
+}
+$('nets').onclick=e=>{if(e.target.dataset.net)setNet(e.target.dataset.net)};
+$('round').onchange=draw;
+$('photo').onchange=showPhotos;
+const dialog=document.querySelector('dialog');
+$('pictures').onclick=e=>{if(e.target.tagName==='IMG'){dialog.querySelector('img').src=e.target.src;dialog.showModal();dialog.scrollTo(0,0)}};
+dialog.onclick=()=>dialog.close();
+setNet('handoff');showPhotos();
+</script>
+</html>

@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>持续操作下的瞬断恢复 · NearRTC 对照实测</title>
+<style>
+:root{color-scheme:light;--ink:#132f39;--muted:#48616a;--line:#d5dfdc;--green:#006f58;--blue:#2659aa;--slate:#677581}
+*{box-sizing:border-box}
+body{margin:0;background:#f6f8f5;color:var(--ink);font:15px/1.65 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main,header div{width:min(1180px,94%);margin:auto}
+header{background:#102f38;color:#fff;padding:32px 0}
+header small{letter-spacing:.12em;color:#9cebd2;font:bold 13px monospace}
+h1{font-size:clamp(23px,4vw,38px);margin:.1em 0}
+header p{color:#d3e5e5;margin:0}
+section,nav{margin:18px 0 0;padding:20px 24px;background:white;border:1px solid var(--line);border-radius:12px}
+nav,.controls,.head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+nav{padding:14px 22px}
+#count{margin-left:auto;color:var(--muted)}
+select,button{color:var(--ink);background:#fff;border:1px solid #b8c9c3;border-radius:6px;padding:8px;font:inherit}
+button{cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:white}
+input{accent-color:var(--green)}
+h2,h3,p,figure{margin:0}
+h2{font-size:20px}
+h3{font-size:15px}
+.head{justify-content:space-between;margin-bottom:14px}
+p,.note,figcaption{color:var(--muted);font-size:14px}
+.cards,.photos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.cards>div{border-top:3px solid var(--line);padding-top:10px}
+.cards b{display:block;font-size:clamp(24px,4vw,32px);line-height:1.45}
+.cards div:first-child{border-color:var(--green)}
+.cards div:first-child b{color:var(--green)}
+.scroll{overflow:auto;margin:14px 0}
+table{border-collapse:collapse;width:100%;white-space:nowrap}
+th,td{padding:8px 12px;border-bottom:1px solid var(--line);text-align:right}
+th{color:var(--muted);font-size:13px;font-weight:500;background:#f2f6f4}
+th:first-child,td:first-child{text-align:left}
+td:first-child{font-weight:600}
+tr.replay{background:#ecf8f3}
+tr.tail td:first-child{color:var(--blue)}
+tr.replay td:first-child{color:var(--green)}
+tr.quick td:first-child{color:var(--slate)}
+svg{display:block;width:100%;min-width:640px;font:13px system-ui,sans-serif}
+.charts{display:grid;gap:12px;margin:10px 0}
+.shot{position:relative;width:100%;border:0;display:block;padding:0;overflow:hidden;margin:6px 0;border-radius:5px;aspect-ratio:610/240;background:#ebece9}
+.shot>img{width:314.754%;position:absolute;left:-3.3%;top:-270%;height:auto}
+.shot.full{aspect-ratio:16/9}
+.shot.full>img{position:static;display:block;width:100%}
+dialog{padding:10px;border:0;border-radius:10px;max-width:96vw;color:var(--ink)}
+dialog img{display:block;width:1920px}
+dialog::backdrop{background:#001b26cc}
+dialog form{display:flex;justify-content:space-between;align-items:center;margin-bottom:7px}
+dialog div{max-width:91vw;max-height:75vh;overflow:auto}
+summary{cursor:pointer;font-weight:650}
+footer{padding:22px 0 36px;font-size:13px;color:var(--muted)}
+[hidden]{display:none!important}
+@media(max-width:760px){.cards,.photos{grid-template-columns:auto;gap:14px}section,nav{padding:14px}.head{gap:8px}nav{gap:7px}#count{margin:0}body{font-size:14px}header{padding:20px 0}th,td{padding:7px 9px}}
+</style>
+<header><div><small>NEARRTC &nbsp; / &nbsp; VIDEO LAB</small>
+<h1>持续操作时，断网后多久能看到新动作？</h1>
+<p>4K 桌面输入 · 1080p30 输出 · 500 kbps 单向上限 · 240.7 ms 往返 · 1% 前向丢包 · 每轮 20 秒</p>
+</div></header>
+<main>
+<nav>
+<button data-net="moving" aria-pressed="true">两次 120 ms 瞬断</button>
+<button data-net="moving_loss" aria-pressed="false">仅随机丢包</button>
+<select id="set" aria-label="轮次范围">
+<option value="all">全部轮次</option><option value="old">原始对照 · 103–104</option>
+<option value="new">新增轮次 · 105 起</option><option value="blind">留出验证 · 109–110</option>
+</select>
+<label><input id="match" type="checkbox" checked> 新版带宽相近</label>
+<span id="count"></span>
+</nav>
+<section id="empty" hidden>没有符合条件的轮次。</section>
+<div id="content">
+<section>
+<div class="head"><h2>新版与 TailRemote 的对照结果</h2><span class="note">以下统计按轮次等权平均</span></div>
+<div id="cards" class="cards"></div>
+<div class="scroll"><table><thead><tr><th>方案</th><th>双向 kbps</th><th>前向 kbps</th><th>变化 FPS</th><th>及时 FPS</th><th>文字 SSIM</th><th>最长停顿 ms</th><th>恢复 ms</th><th>首张文字</th><th>满 599 帧</th></tr></thead><tbody id="means"></tbody></table></div>
+<p>变化帧按浏览器实测像素计数，补到的旧帧也可能增加均值。及时帧还要求源帧年龄不超过 350 ms。最长停顿取各轮最长相邻变化间隔的平均。首张文字取每次恢复时第一张合格新图的静态文字 SSIM。</p>
+</section>
+<section id="recovery">
+<div class="head"><h2>恢复时间花在哪里</h2><span id="wins" class="note"></span></div>
+<div class="scroll"><table><thead><tr><th>方案</th><th>等到可显示的新动作编码完成</th><th>编码完成到上屏</th><th>总耗时</th><th>最慢一次</th></tr></thead><tbody id="parts"></tbody></table></div>
+<p>从链路恢复开始，寻找首个在恢复后采集、已显示且有足够像素变化的画面。第一段包括等到这个源画面的时间和编码耗时。第二段包括排队、传输、补包、解码和浏览器显示。</p>
+</section>
+<section id="pacing" hidden>
+<div class="head"><h2>从恢复到跟上操作</h2><span class="note">显示时延按实际变化画面计算</span></div>
+<div class="scroll"><table><thead><tr><th>方案</th><th>解码后等显示</th><th>首张新画面年龄</th><th>连续三张跟上操作</th><th>最差一秒</th><th>最长单次卡顿</th><th>解码后主动跳过</th><th>≥200 / 300 / 400 ms</th></tr></thead><tbody id="pace"></tbody></table></div>
+<p>前三项仅用于瞬断。首张新画面的年龄从采集算到上屏。连续三张要求每张年龄不超过 250 ms、相邻间隔不超过 100 ms，从网络恢复计时至第三张上屏。最差一秒和最长卡顿取全部所选轮次的极值。跳过数和各时长以上的停顿次数为所选轮次合计。同一次长停顿计入所有达到的阈值。TailRemote 网页播放器没有提供相同的解码回调。</p>
+</section>
+<section>
+<div class="head"><h2>逐轮核对</h2><span class="note">同一行分组使用相同输入与丢包种子</span></div>
+<div class="scroll"><table><thead><tr><th>方案</th><th>种子</th><th>带宽相近</th><th>双向 kbps</th><th>变化 FPS</th><th>及时 FPS</th><th>文字 SSIM</th><th>最长停顿 ms</th><th>最差一秒</th><th>瞬断 1 ms</th><th>瞬断 2 ms</th><th>漏采 / 未显示 / 变化小</th><th>超时帧</th><th>关键帧</th></tr></thead><tbody id="trials"></tbody></table></div>
+<p>“带宽相近”要求前向与双向总流量各自在同轮 TailRemote 的 ±10% 以内。勾选筛选项时按新版是否达标保留整组三方，旧版单列判断。<span id="origin">种子 103、104 复用了上轮旧版和 TailRemote 对照数据。105 起三方均为新增实测。109 与 110 在代码确定后首次使用。</span>最差一秒取第 1 秒至第 20 秒之间的 19 个整秒窗口，按实际上屏时间统计。</p>
+</section>
+<section>
+<div class="head"><h2>查看单轮画面</h2><div class="controls"><label>丢包种子 <select id="seed"></select></label>
+<label><input type="checkbox" id="full"> 查看全画面</label></div></div>
+<div id="timeline"><p>每一竖线是一张实际变化帧。阴影为断网时间，零点为网络恢复。短灰线表示恢复前采集的画面，彩色线表示新画面。圆点标出首次恢复，悬停可看源帧编号。</p>
+<div class="charts" id="charts"></div></div>
+<div id="photos" class="photos"></div>
+<p>截图取第 5.2 秒起首次可用的 Chromium 画面。各方实际帧号可能不同，左侧文字在输入中保持不变。点击截图可查看原始分辨率。</p>
+</section>
+</div>
+<section><details><summary>测试环境与统计边界</summary>
+<p>同一台 Linux 云主机分时运行，软件 H.264，真实本地 UDP、coturn 与 Chromium。模拟采集、信令、带宽、传播时延和丢包。TailRemote 版本 aeb64bb，使用 sw_x264、原生 TailRTC 和网页播放器。<span id="rates">旧版、新版和 TailRemote 的视频目标依次为 265、245 和 300 kbps。</span>流量包括控制包、重传、冗余、丢弃的包以及测试结束时排空队列的开销。</p>
+<p>两次前向全丢包在 1.45–1.57 秒与 5.95–6.07 秒。其他时段从 0.35 秒起前向随机丢包 1%。不同协议包数与时间不同，同种子不保证相同源帧受损。没有断网的对照场景仅有随机丢包。</p>
+<p>循环 190 张变化画面，首张之后共 599 次更新。源帧号按 60 Hz 计时，实际采样频率 30 Hz。右侧 57,344 个亮度采样点中至少 574 个变化达到 4 才计入变化帧。左侧静态文字使用高对比区域亮度 SSIM 的逐轮中位数，越接近 1 越好。该指标不能代表运动区域的细节或真实可读率。无硬件编解码或跨机外网数据。</p>
+</details></section>
+<footer>NearRTC · 持续操作恢复试验　|　离线报告，数据与原图均已嵌入</footer>
+</main>
+<dialog><form method="dialog"><strong></strong><button>关闭</button></form><div><img alt="浏览器原始画面"></div></dialog>
+<script>
+const data=__TRIALS__;
+const $=s=>document.querySelector(s);
+const latest=data.some(r=>r.mode==='latest');
+const modes=latest?['latest','replay','tail']:['replay','quick','tail'];
+const [current,previous]=modes;
+const labels={[current]:latest?'NearRTC Latest':'NearRTC 新版',[previous]:latest?'NearRTC Replay':'NearRTC 旧版',tail:'TailRemote'};
+const colors={[current]:'#006f58',[previous]:'#677581',tail:'#2659aa'};
+if(latest){
+  $('#origin').textContent='种子 103–110 的 Replay 和 TailRemote 使用上轮原始记录。111 和 112 是配置固定后新增的三方对照。';
+  $('#rates').textContent='旧版 Replay、新版 Latest 运动期和 TailRemote 视频目标分别为 245、235、300 kbps。Latest 首帧沿用 245 kbps。';
+  $('#set option[value=old]').textContent='原始对照 · 103–110';
+  $('#set option[value=new]').textContent='新增验证 · 111–112';
+  $('#set option[value=blind]').textContent='原 500 ms 卡顿 · 109';
+  $('#match').checked=false;
+}
+const avg=a=>a.reduce((n,v)=>n+v,0)/a.length;
+const mean=(a,k)=>avg(a.map(r=>{
+  if(k==='changed_fps')return r.changed*30/599;
+  if(k==='timely_fps')return (r.changed-r.over_350ms)*30/599;
+  return r[k];
+}));
+const cuts=(a,k)=>a.flatMap(r=>[r['cut1_'+k],r['cut2_'+k]]);
+const tr=(r,cells)=>'<tr class="'+(r.mode===current?"replay":r.mode===previous?"quick":"tail")+'"><td>'+labels[r.mode]+'</td>'+cells.map(x=>'<td>'+(x??'—')+'</td>').join('')+'</tr>';
+let net='moving', rows=[];
+function render(){
+  const moving=net==='moving';
+  $('#set option[value=blind]').disabled=!moving;
+  $('#set option[value=new]').disabled=latest&&!moving;
+  if(!moving && ($('#set').value==='blind'||latest&&$('#set').value==='new'))$('#set').value='all';
+  const pick=(latest?{all:()=>true,old:r=>r.seed<=110,new:r=>r.seed>=111,blind:r=>r.seed===109}:{all:()=>true,old:r=>r.seed<=104,new:r=>r.seed>104,blind:r=>r.seed>=109})[$('#set').value];
+  const all=data.filter(r=>r.network===net && pick(r));
+  rows=all.filter(r=>!$('#match').checked||r.matched);
+  $('#count').textContent=rows.length/3+' / '+all.length/3+' 组';
+  $('#empty').hidden=!!rows.length;
+  $('#content').hidden=!rows.length;
+  if(!rows.length)return;
+  const outage=net==='moving';
+  $('#recovery').hidden=$('#timeline').hidden=!outage;
+  const get=m=>rows.filter(r=>r.mode===m);
+  const replay=get(current), tail=get('tail');
+  const seeds=replay.map(r=>r.seed);
+  const delta=(a,b)=>((a/b-1)*100).toFixed(1)+'%';
+  const delay=a=>avg(cuts(a,'delay_ms'));
+  const card=(title,x,desc)=>'<div><h3>'+title+'</h3><b>'+x+'</b><p>'+desc+'</p></div>';
+  const lead=outage?delay(tail)-delay(replay):mean(tail,'max_gap_ms')-mean(replay,'max_gap_ms');
+  $('#cards').innerHTML=card(outage?'平均恢复耗时':'平均最长停顿',(outage?delay(replay):mean(replay,'max_gap_ms')).toFixed(1)+' ms','比 TailRemote '+(lead>0?'短':'长')+Math.abs(lead).toFixed(1)+' ms')+
+    card('实际变化帧率',mean(replay,'changed_fps').toFixed(2)+' FPS','及时显示 '+mean(replay,'timely_fps').toFixed(2)+' FPS')+
+    card('实测双向流量',mean(replay,'total').toFixed(1)+' kbps','相对 TailRemote '+delta(mean(replay,'total'),mean(tail,'total')));
+  $('#means').innerHTML=modes.map(m=>{
+    const a=get(m);
+    return tr(a[0],[...['total','forward','changed_fps','timely_fps','text','max_gap_ms'].map((k,i)=>mean(a,k).toFixed([1,1,2,2,4,0][i])),
+      outage?delay(a).toFixed(1):null, outage?avg(cuts(a,'text')).toFixed(4):null,a.filter(r=>r.full_30).length+'/'+a.length]);
+  }).join('');
+  if(outage){
+    const times=cuts(replay,'delay_ms'),other=cuts(tail,'delay_ms');
+    $('#wins').textContent='新版在 '+times.filter((t,i)=>t<other[i]).length+' / '+times.length+' 次瞬断中快于 TailRemote';
+    $('#parts').innerHTML=modes.map(m=>{
+      const a=get(m);
+      return tr(a[0],[avg(cuts(a,'encode_ready_ms')),avg(cuts(a,'after_encode_ms')),delay(a),Math.max(...cuts(a,'delay_ms'))].map(v=>v.toFixed(1)+' ms'));
+    }).join('');
+  }
+  $('#pacing').hidden=!latest;
+  if(latest){
+    $('#pace').innerHTML=modes.map(m=>{
+      const a=get(m);
+      const ms=k=>{
+        const v=cuts(a,k);
+        return outage&&v.every(Number.isFinite)?avg(v).toFixed(1)+' ms':'—';
+      };
+      return tr(a[0],[ms('draw_wait_ms'),ms('source_age_ms'),ms('fresh_ms'),Math.min(...a.map(r=>r.min_wall_fps))+' 帧',Math.max(...a.map(r=>r.max_gap_ms))+' ms',m==='tail'?'—':a.reduce((total,r)=>total+r.trimmed,0)+' 帧',[200,300,400].map(ms=>a.reduce((s,r)=>s+r['gaps_ge_'+ms+'ms'],0)).join(' / ')]);
+    }).join('');
+  }
+  $('#trials').innerHTML=seeds.map(seed=>modes.map(m=>{
+    const r=get(m).find(x=>x.seed===seed);
+    return tr(r,[seed,m==='tail'?'基准':(m===current?r.matched:r[previous+'_matched'])?'是':'否',r.total.toFixed(1),r.changed_fps.toFixed(2),r.timely_fps.toFixed(2),r.text.toFixed(4),r.max_gap_ms,r.min_wall_fps,r.first_cut_ms,r.second_cut_ms,[r.skipped,r.unseen,r.below_threshold].join(' / '),r.over_350ms,r.idr]);
+  }).join('')).join('');
+  const prev=Number($('#seed').value);
+  $('#seed').innerHTML=seeds.map(s=>'<option>'+s+'</option>').join('');
+  if(seeds.includes(prev))$('#seed').value=prev;
+  example();
+}
+function chart(group,j){
+  const hi=Math.max(800,Math.ceil(Math.max(...group.map(r=>r['cut'+(j+1)+'_delay_ms']))/100)*100+100);
+  const x=t=>145+(t+200)*775/(hi+200);
+  let html='<h3>瞬断 '+(j+1)+' · '+(j?'6.07':'1.57')+' 秒恢复网络</h3><div class="scroll"><svg viewBox="0 0 1030 158" role="img" aria-label="变化帧显示时刻"><rect x="'+x(-120)+'" y="0" width="'+(x(0)-x(-120))+'" height="123" fill="#ffe5d4"/>';
+  for(let t=-200;t<=hi;t+=100){
+    html+='<path stroke="'+(t?'#deebe7':'#164942')+'" d="M '+x(t)+' 0 v123"/><text x="'+x(t)+'" y="146" fill="#48616a" text-anchor="middle">'+t+'</text>';
+  }
+  group.forEach((r,n)=>{
+    const y=n*40+22, c=colors[r.mode], d=r['cut'+(j+1)+'_delay_ms'];
+    html+='<text x="0" y="'+(y+5)+'" fill="'+c+'">'+labels[r.mode]+'</text><text x="1026" y="'+(y+5)+'" text-anchor="end" fill="'+c+'">'+d.toFixed(1)+' ms</text>';
+    for(const [t,src,id] of r.charts[j]){
+      if(t< -200||t>hi)continue;
+      const h=src<0?6:12;
+      html+='<path stroke="'+(src<0?'#8d9c9f':c)+'" stroke-width="3" d="M '+x(t)+' '+(y-h)+' v'+(2*h)+'"><title>源帧 '+id+'，相对恢复点采集 '+src+' ms，上屏 '+t+' ms</title></path>';
+    }
+    html+='<circle cx="'+x(d)+'" cy="'+y+'" r="6" fill="'+c+'"/>';
+  });
+  return html+'</svg></div>';
+}
+function example(){
+  if(!rows.length)return;
+  const a=modes.map(m=>rows.find(r=>r.mode===m&&r.seed===Number($('#seed').value)));
+  $('#charts').innerHTML=net==='moving'?[0,1].map(j=>chart(a,j)).join(''):'';
+  $('#photos').innerHTML=a.map(r=>'<figure><h3>'+labels[r.mode]+'</h3>'+(r.png?'<button class="shot '+($('#full').checked?'full':'')+'" aria-label="放大'+labels[r.mode]+'"><img alt="'+labels[r.mode]+'截图" src="'+r.png+'"></button><figcaption>源帧 '+r.capture+' · '+(r.capture/60).toFixed(2)+' 秒</figcaption>':'截图缺失')+'</figure>').join('');
+  document.querySelectorAll('.shot').forEach(b=>b.onclick=()=>{
+    const dlg=$('dialog');
+    $('dialog img').src=b.firstElementChild.src;
+    $('dialog strong').textContent=b.parentNode.textContent;
+    dlg.showModal();
+    $('dialog div').scrollTo(0,$('#full').checked?0:590);
+  });
+}
+document.querySelectorAll('[data-net]').forEach(b=>b.onclick=()=>{
+  net=b.dataset.net;
+  document.querySelectorAll('[data-net]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+  render();
+});
+$('#set').onchange=$('#match').onchange=render;
+$('#seed').onchange=$('#full').onchange=example;
+render();
+</script>
+</html>

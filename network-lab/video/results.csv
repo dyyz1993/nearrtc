@@ -1,0 +1,9 @@
+case,controller,unique_frames,delivered_fps,drop_pct,interval_p95_ms,interval_p99_ms,freeze_count,age_p95_ms,payload_bytes,low_seconds_count,source_ssim,pair_pass
+steady,tailrtc,1289,58.82,2.35,17.0,34.0,0,368.0,28939136,0,0.91966,True
+steady,nearrtc,1299,59.27,1.59,17.0,33.0,0,184.67,28939136,0,0.91966,True
+roomy,tailrtc,1299,59.27,1.59,17.0,33.0,0,368.0,28939136,0,0.91966,True
+roomy,nearrtc,1310,59.77,0.76,17.0,17.0,0,168.0,28939136,0,0.91966,True
+dip,tailrtc,1169,53.34,11.45,33.0,34.0,0,2001.33,28939136,0,0.91966,False
+dip,nearrtc,1179,53.8,10.69,33.0,37.68,0,1934.67,28939136,0,0.91966,False
+dip_fallback,tailrtc,1233,56.26,6.6,33.0,34.0,0,601.33,22778050,8,0.900658,False
+dip_fallback,nearrtc,1257,57.36,4.78,17.0,34.0,0,451.33,22047288,9,0.892908,False

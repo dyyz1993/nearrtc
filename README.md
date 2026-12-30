@@ -33,6 +33,26 @@ python3 network-lab/scripts/run_adaptive_matrix.py
 ```
 Network impairment tests require an isolated namespace or VM; never run against a production interface.
 
+See [feedback-driven rate control](docs/RATE_CONTROL.md) for the loopback UDP check,
+the reproducible TailRTC controller comparison and its measurement limits.
+
+See the [video lab](network-lab/video/README.md) for paired 1440p60 H.264
+replays, upstream barcode results and a separate two-path UDP loopback test.
+
+See [UDP roaming and video recovery](network-lab/video/ROAMING.md) for
+the 360p30 Chromium comparison across peer changes and mobile outages.
+
+See [adaptive encoding and displayed FPS](network-lab/video/MOTION.md) for the latest 1440p60 measurements.
+
+See [1440p recovery and bandwidth measurements](network-lab/video/QHD.md)
+for matched TURN/TCP trials, simultaneous endpoint moves and process restarts.
+
+See [continuous desktop motion through blackouts](network-lab/video/REPLAY.md)
+for the opt-in repair mode and paired 1080p30 measurements against TailRemote.
+
+See [showing the newest action after a stall](network-lab/video/LATEST.md)
+for the optional viewer policy, staggered loss protection and display tradeoffs.
+
 See [ROADMAP](ROADMAP.md), [technical specification](docs/TECHNICAL_SPEC.md), [network matrix](docs/NETWORK_TEST_MATRIX.md), [acceptance](docs/ACCEPTANCE.md).
 
 See [adaptive policy](docs/ADAPTIVE_POLICY.md) and the generated [adaptive report](reports/adaptive-policy-report.html). Run `python3 network-lab/scripts/run_adaptive_matrix.py` for the seven-scenario UDP test.
