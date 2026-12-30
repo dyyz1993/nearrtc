@@ -49,7 +49,9 @@ impl Sender {
         check(id, &body, other)
     }
     pub fn push(&mut self, id: u32, data: &[u8]) -> Vec<Vec<u8>> {
-        let out = if self.recent.len() == 8 {
+        // The check normally leaves once eight records are held, four slots
+        // after its second member. Experiment `check_delay` lowers that.
+        let out = if self.recent.len() == super::lab().check_delay {
             self.drain_one()
         } else {
             vec![]

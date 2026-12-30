@@ -18,6 +18,8 @@ nohup setsid bash selfcheck.sh > "$WORK_DIR/run.out" 2>&1 < /dev/null &
 | `tslog.py` | §4 | B | pass-through between `resumption.py viewer` and ffmpeg that logs `monotonic unix bytes` per chunk to `round1/viewer.ts` |
 | `smoke.sh` | §5 | one Linux machine | apt deps, Playwright Chromium + `chromium` shim, pinned upstream clones, 4K source, `settle_bench.py` run, OCR score, offline report |
 | `analyze_gaps.py` | — | any machine with the trial JSONs | attributes every presentation gap in `settle_bench.py` output to encoder, transport, decoder or catch-up trimming, with `nack`/`replay` timing; `--frames LO HI` dumps the per-frame pipeline timestamps |
+| `ab.sh` | — | one Linux machine, patched build | runs the Latest repair arms (`base predict one_id check6 parallel combo`) over the same seeds in rotated order, one environment setting per arm, Latest mode only; see `docs/plans/2026-12-30-latest-repair-ab-design.md` |
+| `summarize_arms.py` | — | any machine with the arm folders | per-arm means and per-run rows over `ab.sh` output, plus the `lab ...` switch line each worker logged |
 | `bench.sh` | P1 | A and B | `viewer-start`/`viewer-stop` on B (directory, TURN, rx worker, Chromium via `bench_viewer.py`), `sender <mode>` on A (`bench_sender.py`: one trial, clock probes, merge); defaults run both roles on one machine |
 | `merge_bench.py` | P1 | any machine with both halves | fits the viewer/sender clock offset from the control-channel probes and maps the raw `raw/*.sender.json` + `raw/*.viewer.json` halves onto the single-host trial schema with a `clock` section |
 
