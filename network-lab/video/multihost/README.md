@@ -77,6 +77,31 @@ and blacks out from 8 s (`rate=0` drops everything, counted as `blackout`); `del
 `loss` and `rate` may each be overridden per phase. The phase clock starts at the
 `start` reply, on the forwarder's own loop clock.
 
+Path changes (P3) need endpoints whose address changes while the processes keep
+running, which the bench cannot do: it pins each side's address in `--local`. Use
+the resumption CLI with `--local 0.0.0.0:<port>` (it advertises the source address
+the OS picks toward the directory) inside namespaces from `p3net.sh`:
+
+    p3net.sh up                     # nearrtc-p3a / nearrtc-p3b behind a bridge; directory at 10.77.0.254
+    # The directory stays in the host namespace at its stable address; the
+    # endpoints run inside the namespaces as an unprivileged user:
+    resumption.py directory 10.77.0.254:45780
+    sudo -u lab ip netns exec nearrtc-p3a ... resumption.py sender 10.77.0.254:45780 --local 0.0.0.0:45782 --desktop-i420 --desktop-latest
+    sudo -u lab ip netns exec nearrtc-p3b ... resumption.py viewer 10.77.0.254:45780 --local 0.0.0.0:45781 |
+      python3 -B frame_clock.py --out frames.txt > summary.json
+    p3net.sh a-move | b-move | ab-move | a-link down && sleep 2 && p3net.sh a-link up
+    p3net.sh down
+
+`a-move` takes the sender's path 1 down and brings path 2 up (a new address, like
+Wi-Fi to Ethernet); `*-link` bounces the link and keeps the address. The script
+only touches `nearrtc-p3*` names, needs passwordless sudo for `ip`, refuses a
+subnet the host already routes (`P3_SUBNET` overrides it) and rolls back a failed
+`up`. `frame_clock.py` stamps every decoded picture with CLOCK_MONOTONIC in ms
+(system-wide on Linux) and prints the gaps of 150 ms or more; line the move up
+with the gap it caused by stamping the move the same way. `bench.sh sender <mode>
+--seconds 60` stretches a moving trial when a link event should land inside a
+bench trial. Results: [P3 结果页](../../../docs/VIDEO_P3_SWITCH_ZH.md).
+
 On Ubuntu 24.04 containers `python3.12 -m venv` needs `python3.12-venv`, and when
 rustup has no default toolchain the scripts export `RUSTUP_TOOLCHAIN=stable`, which
 installs the toolchain without changing the account's default.

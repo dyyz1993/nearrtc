@@ -120,6 +120,8 @@ async def run(opts, tmp):
         name += "-" + shape.tag()
     if opts.fast_cap is not None:
         name += f"-fc{opts.fast_cap}"
+    if opts.seconds:
+        name += f"-s{opts.seconds}"
     target = opts.out / f"{name}.json"
     if target.exists():
         raise FileExistsError(target)
@@ -134,6 +136,10 @@ async def run(opts, tmp):
         tail_kbps=opts.tail_kbps,
         fast_cap_kbps=opts.fast_cap,
     )
+    if opts.seconds:
+        # The motion cycle repeats, so a longer trial is more of the same
+        # motion; a path change can then land well inside it.
+        desktop.seconds = opts.seconds
     desktop.open()
     host, port = address(opts.local)
     directory = (address(opts.control)[0], opts.directory_port)
@@ -368,6 +374,9 @@ def main():
         type=int,
         help="ceiling on the recovered (fast) rate in kbps, 245..4500; latest/replay only",
     )
+    p.add_argument(
+        "--seconds", type=int, help="stretch a moving trial to 20..600 s (the motion cycle repeats)"
+    )
     p.add_argument("--native", type=Path, help="prebuilt TailRemote lab.so")
     p.add_argument("--iface", help="interface toward the viewer for wire counters")
     p.add_argument("--directory-port", type=int, default=45780)
@@ -380,6 +389,8 @@ def main():
         p.error("--tail-kbps applies to --mode tail only")
     if opts.fast_cap is not None and (opts.mode == "tail" or not 245 <= opts.fast_cap <= 4500):
         p.error("--fast-cap applies to --mode latest/replay only, 245..4500 kbps")
+    if opts.seconds is not None and (opts.network != "moving" or not 20 <= opts.seconds <= 600):
+        p.error("--seconds requires --network moving and a value in 20..600")
     if opts.shape:
         try:
             Shape.parse(opts.shape)
