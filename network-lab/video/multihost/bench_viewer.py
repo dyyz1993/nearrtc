@@ -194,11 +194,10 @@ class Trial:
         self.channel = channel
         stack = self.stack
         # The sender names the shape; a viewer started with --shape only serves
-        # senders that ask for exactly that one.
+        # senders that ask for exactly that one. Shaping lives on the sender for
+        # both the near arms and TailRemote.
         wanted = self.hello.get("shape")
         if wanted:
-            if self.kind != "near":
-                raise ValueError("shape applies to the near arms only")
             if self.opts.shape and str(Shape.parse(self.opts.shape)) != wanted:
                 raise ValueError(f"viewer is shaped {self.opts.shape}, sender asked {wanted}")
             self.shape = Shape.parse(wanted, seed=self.hello.get("seed", 0))

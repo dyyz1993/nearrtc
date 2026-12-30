@@ -62,8 +62,10 @@ sender asks for in `hello`; start it with `--shape` to serve only that one. The
 control channel and the clock probes are not shaped, so `clock.error_ms` stays
 that of the real path and the shaped delay shows up in the cross-machine
 intervals exactly. Merged files gain a `shaper` section with both directions'
-counters, and `lost` = loss + overflow + blackout. NearRTC arms only: TailRemote's ICE
-candidates are not rewritten.
+counters, and `lost` = loss + overflow + blackout. All three arms go through it:
+for TailRemote the host's ICE candidate names the forwarder and the page's relay
+address is learned from the page's first packet, so the host and the page only
+ever see the forwarder.
 
 Phases change the shape from a given second of the trial, separated by `+`:
 `SHAPE="rate=3000+at5:rate=500+at8:rate=0"` runs wide for 5 s, narrows to 500 kbit/s,

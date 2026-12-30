@@ -176,6 +176,17 @@ async def run(opts, tmp):
             host_process = Host(native, round(opts.rate * 1000))
             await host_process.start()
             stack.push_async_callback(host_process.stop)
+            tail_forwarder = None
+            if shape:
+                # The page reaches the host only through the forwarder: the
+                # candidate below names it, and the page's relay address is
+                # learned from the first packet that arrives for the host.
+                tail_forwarder = Forwarder(shape, None, listen=host)
+                fwd = await tail_forwarder.bind()
+                stack.callback(tail_forwarder.close)
+                print(f"shaper {shape} forwarder {fwd}", file=sys.stderr, flush=True)
+            else:
+                fwd = None
 
             async def offer(msg):
                 offers.append(mono() / 1000)
@@ -185,12 +196,17 @@ async def run(opts, tmp):
                       f"{[l for l in answer.splitlines() if l.startswith('a=candidate')]}", file=sys.stderr, flush=True)
                 if local <= 0:
                     return {"error": "offer rejected"}
+                if tail_forwarder:
+                    tail_forwarder.host = (host, local)
+                    public = fwd
+                else:
+                    public = (host, local)
                 answer = re.sub(
                     r"(?m)^(a=candidate:\S+ 1 udp \d+ )127\.0\.0\.1 \d+",
-                    lambda m: f"{m[1]}{host} {local}",
+                    lambda m: f"{m[1]}{public[0]} {public[1]}",
                     answer,
                 )
-                if f"{host} {local} typ host" not in answer:
+                if f"{public[0]} {public[1]} typ host" not in answer:
                     return {"error": "missing public candidate"}
                 return {"sdp": answer, "session": str(len(offers))}
 
@@ -291,7 +307,9 @@ async def run(opts, tmp):
             "sent_bytes": sent_bytes,
             "probes": probes,
             "iface": iface.data,
-            "shaper": tx.shaper_stats() if tx else None,
+            "shaper": tx.shaper_stats() if tx else (
+                dict(tail_forwarder.stats(), shape=str(shape)) if tail_forwarder else None
+            ),
         }
         # Both halves go to disk on their own side first, so a lost reply can
         # still be merged later from the two files.
@@ -338,13 +356,11 @@ def main():
     p.add_argument("--directory-port", type=int, default=45780)
     p.add_argument(
         "--shape",
-        help="path shaping each way: delay=<ms>,loss=<%>,rate=<kbps>,queue=<ms> (NearRTC arms only)",
+        help="path shaping each way: delay=<ms>,loss=<%>,rate=<kbps>,queue=<ms>, phases with +at<s>:",
     )
     opts = p.parse_args()
     if opts.tail_kbps is not None and (opts.mode != "tail" or not 100 <= opts.tail_kbps <= opts.rate):
         p.error("--tail-kbps applies to --mode tail only")
-    if opts.shape and opts.mode == "tail":
-        p.error("--shape applies to the latest and replay arms only")
     if opts.shape:
         try:
             Shape.parse(opts.shape)

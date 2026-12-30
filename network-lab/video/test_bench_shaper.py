@@ -170,6 +170,39 @@ class ForwarderTests(unittest.IsolatedAsyncioTestCase):
         worker.close()
         peer.close()
 
+    async def test_tailremote_learns_both_ends_as_they_appear(self):
+        # The host port is known after the first answer, the page's relay after
+        # the page writes: until then nothing is dropped, only held.
+        host_got, page_got = [], []
+        loop = asyncio.get_running_loop()
+        page, _ = await loop.create_datagram_endpoint(
+            lambda: Socket(lambda data, addr: page_got.append((data, addr))), local_addr=("127.0.0.1", 0)
+        )
+        host, _ = await loop.create_datagram_endpoint(
+            lambda: Socket(lambda data, addr: host_got.append((data, addr))), local_addr=("127.0.0.1", 0)
+        )
+        forwarder = Forwarder(Shape(delay_ms=20), None, listen="127.0.0.1")
+        local = await forwarder.bind()
+        # The host's first probe goes out before the page is known: held as unsent.
+        host.sendto(b"stun-host", local)
+        await wait(60)
+        self.assertEqual(page_got, [])
+        self.assertEqual(forwarder.stats()["host_to_viewer"]["unsent"], 1)
+        forwarder.host = host.get_extra_info("sockname")
+        page.sendto(b"stun-page", local)
+        host.sendto(b"dtls", local)
+        await wait(120)
+        self.assertEqual([data for data, _ in host_got], [b"stun-page"])
+        self.assertEqual(host_got[0][1], local)
+        self.assertEqual([data for data, _ in page_got], [b"dtls"])
+        self.assertEqual(page_got[0][1], local)
+        self.assertEqual(forwarder.dest, page.get_extra_info("sockname"))
+        self.assertEqual(forwarder.stats()["viewer_to_host"]["out"], 1)
+        self.assertEqual(forwarder.stats()["host_to_viewer"]["out"], 1)
+        forwarder.close()
+        host.close()
+        page.close()
+
 
 if __name__ == "__main__":
     unittest.main()
