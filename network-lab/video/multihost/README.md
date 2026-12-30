@@ -20,6 +20,8 @@ nohup setsid bash selfcheck.sh > "$WORK_DIR/run.out" 2>&1 < /dev/null &
 | `analyze_gaps.py` | — | any machine with the trial JSONs | attributes every presentation gap in `settle_bench.py` output to encoder, transport, decoder or catch-up trimming, with `nack`/`replay` timing; `--frames LO HI` dumps the per-frame pipeline timestamps |
 | `ab.sh` | — | one Linux machine, patched build | runs the Latest repair arms (`base predict one_id check6 parallel combo`) over the same seeds in rotated order, one environment setting per arm, Latest mode only; see `docs/plans/2026-12-30-latest-repair-ab-design.md` |
 | `summarize_arms.py` | — | any machine with the arm folders | per-arm means and per-run rows over `ab.sh` output, plus the `lab ...` switch line each worker logged |
+| `bench.sh` | P1 | A and B | `viewer-start`/`viewer-stop` on B (directory, TURN, rx worker, Chromium via `bench_viewer.py`), `sender <mode>` on A (`bench_sender.py`: one trial, clock probes, merge); defaults run both roles on one machine |
+| `merge_bench.py` | P1 | any machine with both halves | fits the viewer/sender clock offset from the control-channel probes and maps the raw `raw/*.sender.json` + `raw/*.viewer.json` halves onto the single-host trial schema with a `clock` section |
 
 `round1.sh` reads the pairing key from `PAIR_KEY_FILE` (default `~/.nearrtc-pair.key`,
 64 hex chars, mode 600). Deliver it with `scp`, not on a command line: the whole
@@ -40,6 +42,27 @@ handoff's smoke, `--start 13 --rounds 1`). `--start N` runs seed `90 + N`; for e
 `BENCH_ARGS="--rates 500 --start 19 --rounds 4 --networks moving --modes latest replay tail --tail-kbps 300"`
 covers seeds 109–112. `score_replay.py --latest` needs all three modes per seed.
 
+Two-host trials (`bench.sh`) keep every timestamp raw on its own machine and
+record the clock fit in `clock`: `offset_ms` (viewer minus sender), `drift_ppm`,
+`min_rtt_ms` and `error_ms` = minRTT/2 + spread/2, the bound a one-sided path
+puts on every cross-machine difference. Differences below `error_ms` are "cannot
+distinguish". `wire` comes from the sender's interface counters; `injected`,
+`lost` and `transport` stay empty because nothing shapes the path, so
+`score_replay.py` rejects these files by design. The source schedule still
+applies (`--network moving` runs 20 s of motion); only its outage windows are not
+emulated. See the [P1 design](../../../docs/plans/2026-12-30-p1-two-host-timeline-design.md).
+
 On Ubuntu 24.04 containers `python3.12 -m venv` needs `python3.12-venv`, and when
 rustup has no default toolchain the scripts export `RUSTUP_TOOLCHAIN=stable`, which
 installs the toolchain without changing the account's default.
+
+A macOS viewer needs `TURN_SERVER=/opt/homebrew/bin/turnserver` (brew is not on a
+non-login PATH) and a `chromium` shim that names the revision Playwright installed
+(`~/Library/Caches/ms-playwright/chromium-<rev>/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`);
+a `chromium-*` glob can pick a newer browser another project installed. The viewer
+binds the rx worker to loopback and decodes in software (VideoToolbox hands the
+page NV12, the probe wants I420); there is no `setsid`, so it exits by itself after
+`--trials N`. Both halves are written under `raw/` before the `stop` reply, so a
+reply lost on a slow path costs nothing:
+
+    python3 -B multihost/merge_bench.py raw/<name>.sender.json raw/<name>.viewer.json <name>.json
