@@ -53,8 +53,10 @@ def bench(work, outage, arm, t_ev, t_up, rc):
     if not path.exists():
         return {"kind": "bench-link", "outage": outage, "arm": arm, "rc": rc, "error": "no trial file"}
     d = json.loads(path.read_text())
+    # The merged file carries no start; the sender's raw half does.
+    start = json.loads((path.parent / "raw" / f"{path.stem}.sender.json").read_text())["start"]
     pres = [t for t, _ in d["pixels"] if _]
-    ev_rel = t_ev - d["start"]
+    ev_rel = t_ev - start
     out = {"kind": "bench-link", "outage": outage, "arm": arm, "rc": rc, "sent": len(d["source"]) - 1, "pres": len(set(i for _, i in d["pixels"]) - {0}), "event_ms": t_up - t_ev}
     out.update(around(pres, ev_rel))
     return out
