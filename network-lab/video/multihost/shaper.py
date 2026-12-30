@@ -74,7 +74,15 @@ class Pacer:
         self.queue = deque()  # (leave_at, data)
         self.due = 0.0  # pacer time of the last admission
         self.handle = None
-        self.counts = {"in": 0, "out": 0, "lost": 0, "overflow": 0, "bits": 0, "peak_backlog_ms": 0.0}
+        self.counts = {
+            "in": 0,
+            "out": 0,
+            "unsent": 0,
+            "lost": 0,
+            "overflow": 0,
+            "bits": 0,
+            "peak_backlog_ms": 0.0,
+        }
 
     def push(self, data):
         loop = asyncio.get_running_loop()
@@ -111,8 +119,8 @@ class Pacer:
             if not self.queue or self.queue[0][0] > now + 0.0005:
                 break
             _, data = self.queue.popleft()
-            self.counts["out"] += 1
-            self.send(data)
+            # send() returns False when there is nowhere to send yet.
+            self.counts["unsent" if self.send(data) is False else "out"] += 1
         if self.queue:
             self.schedule(max(self.queue[0][0], loop.time() + TICK))
 
@@ -154,8 +162,9 @@ class Forwarder:
         (self.out if addr == self.host else self.back).push(data)
 
     def to_viewer(self, data):
-        if self.dest and self.transport and not self.transport.is_closing():
-            self.transport.sendto(data, self.dest)
+        if not (self.dest and self.transport and not self.transport.is_closing()):
+            return False
+        self.transport.sendto(data, self.dest)
 
     def to_host(self, data):
         if self.transport and not self.transport.is_closing():

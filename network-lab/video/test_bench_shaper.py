@@ -122,7 +122,7 @@ class ForwarderTests(unittest.IsolatedAsyncioTestCase):
         worker.sendto(b"early", local)
         await wait(30)
         self.assertEqual(peer_got, [])
-        self.assertEqual(forwarder.stats()["host_to_viewer"], {"in": 1, "out": 0, "lost": 0, "overflow": 0, "bits": 264, "peak_backlog_ms": 0.0})
+        self.assertEqual(forwarder.stats()["host_to_viewer"], {"in": 1, "out": 0, "unsent": 1, "lost": 0, "overflow": 0, "bits": 264, "peak_backlog_ms": 0.0})
         forwarder.close()
         worker.close()
         peer.close()
