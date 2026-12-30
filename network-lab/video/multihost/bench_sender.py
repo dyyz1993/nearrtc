@@ -217,8 +217,6 @@ async def run(opts, tmp):
         await asyncio.sleep(1.5)
         iface.end()
         viewer = await channel.request("stop", timeout=60)
-        if "error" in viewer:
-            raise RuntimeError(viewer["error"])
         probing.cancel()
         invalid = viewer.pop("invalid")
         sender = {

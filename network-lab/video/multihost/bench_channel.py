@@ -11,7 +11,9 @@ receipt of the reply. Only the sender keeps the samples.
 """
 
 import asyncio
+import inspect
 import json
+import sys
 import time
 
 
@@ -22,6 +24,10 @@ LIMIT = 64 << 20
 
 def mono():
     return time.monotonic() * 1000
+
+
+class ChannelError(RuntimeError):
+    """The remote handler failed; the message is its exception."""
 
 
 class Channel:
@@ -50,9 +56,12 @@ class Channel:
         self.pending[self.next_id] = future
         await self.send(id=self.next_id, op=op, **fields)
         try:
-            return await asyncio.wait_for(future, timeout)
+            reply = await asyncio.wait_for(future, timeout)
         finally:
             self.pending.pop(self.next_id, None)
+        if "error" in reply:
+            raise ChannelError(reply["error"])
+        return reply
 
     async def run(self):
         try:
@@ -69,8 +78,13 @@ class Channel:
                     continue
                 handler = self.handlers.get(msg["op"])
                 try:
-                    result = await handler(msg) if handler else {"error": "no handler"}
+                    if not handler:
+                        raise LookupError(f"no handler for {msg['op']}")
+                    result = handler(msg)
+                    if inspect.isawaitable(result):
+                        result = await result
                 except Exception as exc:  # reported to the requester, not raised
+                    print(f"{msg['op']} failed: {exc!r}", file=sys.stderr, flush=True)
                     result = {"error": repr(exc)}
                 if mid is not None:
                     await self.send(id=mid, **result)
@@ -111,5 +125,5 @@ async def probe_forever(channel, out, interval=0.2):
         await asyncio.sleep(interval)
 
 
-def on_probe(msg):
+async def on_probe(msg):
     return {"t2": msg["t2"], "t3": mono()}

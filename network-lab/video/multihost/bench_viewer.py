@@ -37,7 +37,7 @@ from playwright.async_api import async_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from bench_channel import LIMIT, Channel, mono, on_probe  # noqa: E402
+from bench_channel import LIMIT, Channel, ChannelError, mono, on_probe  # noqa: E402
 from mobility import HERE, configure_turn, shutdown  # noqa: E402
 from resumption import ENTRY, Directory, Endpoint  # noqa: E402
 from settle_bench import PauseTrial  # noqa: E402
@@ -220,9 +220,10 @@ class Trial:
                 return await r.fulfill(path=self.opts.tailremote / "web" / u[1:])
             if u == "/api/offer" and self.kind == "tail":
                 self.offers.append(mono() / 1000)
-                reply = await self.channel.request("offer", sdp=r.request.post_data_json["sdp"])
-                if "error" in reply:
-                    return await r.fulfill(status=503, json={"error": reply["error"]})
+                try:
+                    reply = await self.channel.request("offer", sdp=r.request.post_data_json["sdp"])
+                except ChannelError as exc:
+                    return await r.fulfill(status=503, json={"error": str(exc)})
                 return await r.fulfill(json={"sdp": reply["sdp"], "sessionID": str(len(self.offers))})
             if r.request.method == "DELETE":
                 return await r.fulfill(json={})
