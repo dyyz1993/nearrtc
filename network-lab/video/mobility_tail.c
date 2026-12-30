@@ -1,5 +1,6 @@
 /* Link only inside the lab against an external pinned TailRTC checkout. */
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 #include "tailrtc.h"
 
@@ -26,7 +27,9 @@ void stop_tail(void) {
 
 int answer_tail(const char *offer, char *answer, size_t capacity) {
     stop_tail();
-    const char *addr = "127.0.0.1";
+    /* The two-host bench binds the host's own address; loopback otherwise. */
+    const char *addr = getenv("TAILRTC_BIND");
+    if (!addr || !*addr) addr = "127.0.0.1";
     tailrtc_config_t config = {
         .on_connected = request_key,
         .on_request_keyframe = request_key,

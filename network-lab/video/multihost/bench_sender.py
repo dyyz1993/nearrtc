@@ -1,0 +1,291 @@
+"""Sender half of the two-host bench: the settle_bench encode loop with a remote viewer.
+
+Runs on A. Connects to the viewer's control port, registers the tx worker with
+the viewer's directory, negotiates one trial, probes the clock offset from one
+second before "start" until after "stop", and merges both halves into the
+single-host trial schema. The viewer's raw JSON is kept next to the result.
+
+  NEARRTC_PAIR_KEY=... bench_sender.py --control 10.0.0.9:45790 --local 10.0.0.8:45782 \
+      --source desk.i420 --tailremote tail --out trials --mode latest --network moving \
+      --rate 500 --seed 103 [--tail-kbps 300] [--iface eth0]
+
+--iface names the interface toward the viewer; its tx/rx byte counters over the
+trial, less the idle rate measured during the warm-up second, become "wire".
+"""
+
+import argparse
+import asyncio
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+from contextlib import AsyncExitStack
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from bench_channel import connect, mono, probe_forever  # noqa: E402
+from merge_bench import merge  # noqa: E402
+from focus_tail import build_encoder  # noqa: E402
+from mobility import build  # noqa: E402
+from qhd import Host  # noqa: E402
+from resumption import Endpoint  # noqa: E402
+from settle_bench import PROFILES, PauseTrial  # noqa: E402
+
+
+def address(text):
+    ip, port = text.rsplit(":", 1)
+    return ip, int(port)
+
+
+class Iface:
+    """Byte counters of one interface, sampled around the trial."""
+
+    def __init__(self, name):
+        self.name = name
+        self.folder = Path(f"/sys/class/net/{name}/statistics") if name else None
+        self.data = None
+
+    def read(self):
+        if self.folder:
+            return [int((self.folder / f"{direction}_bytes").read_text()) for direction in ("tx", "rx")]
+
+    def mark(self):
+        if self.folder:
+            self.marked = self.read(), mono()
+
+    def begin(self):
+        if not self.folder:
+            return
+        now, current = mono(), self.read()
+        seconds = (now - self.marked[1]) / 1000
+        self.data = {
+            "name": self.name,
+            "start": now,
+            "tx": [current[0]],
+            "rx": [current[1]],
+            "pre": [(current[i] - self.marked[0][i]) / seconds for i in (0, 1)],
+        }
+
+    def end(self):
+        if self.data:
+            current = self.read()
+            self.data["stop"] = mono()
+            self.data["tx"].append(current[0])
+            self.data["rx"].append(current[1])
+
+
+async def run(opts, tmp):
+    secret = bytes.fromhex(os.environ.pop("NEARRTC_PAIR_KEY", ""))
+    if len(secret) != 32:
+        raise SystemExit("NEARRTC_PAIR_KEY must contain a random 32-byte hex pairing secret")
+    opts.out.mkdir(parents=True, exist_ok=True)
+    kind = "tail" if opts.mode == "tail" else "near"
+    name = f"{opts.network}-{opts.rate}-r{opts.round}-{opts.mode}"
+    target = opts.out / f"{name}.json"
+    if target.exists():
+        raise FileExistsError(target)
+    library = build_encoder(opts.tailremote, tmp) if kind == "tail" else None
+    desktop = PauseTrial(
+        opts.source, target, opts.rate, opts.mode, library, opts.network, tail_kbps=opts.tail_kbps
+    )
+    desktop.open()
+    host, port = address(opts.local)
+    directory = (address(opts.control)[0], opts.directory_port)
+    events, offers, stamps = [], [], {}
+    refresh = asyncio.Event()
+
+    def log(message):
+        events.append([mono() / 1000, message])
+
+    async with AsyncExitStack() as stack:
+        if library:
+            stack.callback(desktop.encoder.close)
+        channel = await connect(address(opts.control))
+        stack.callback(channel.writer.close)
+        tx = host_process = job = None
+        if kind == "near":
+            tx = Endpoint(
+                secret,
+                directory,
+                True,
+                (host, port),
+                protect=desktop.protection,
+                on_refresh=refresh.set,
+                on_report=desktop.encoder.controller.report
+                if desktop.mode in ("auto", "quick")
+                else None,
+                event=lambda message: log("tx " + message),
+            )
+            job = asyncio.create_task(tx.run())
+            stack.callback(job.cancel)
+        else:
+            native = opts.native or tmp / "lab.so"
+            if not opts.native:
+                build(opts.tailremote, tmp)
+            # The native host binds this address and advertises it as its candidate.
+            os.environ["TAILRTC_BIND"] = host
+            host_process = Host(native, round(opts.rate * 1000))
+            await host_process.start()
+            stack.push_async_callback(host_process.stop)
+
+            async def offer(msg):
+                offers.append(mono() / 1000)
+                sdp = re.sub(r"(?m)^a=candidate:.*\r?\n", "", msg["sdp"]).encode()
+                local, answer = await host_process.answer(sdp)
+                if local <= 0:
+                    return {"error": "offer rejected"}
+                answer = re.sub(
+                    r"(?m)^(a=candidate:\S+ 1 udp \d+ )127\.0\.0\.1 \d+",
+                    lambda m: f"{m[1]}{host} {local}",
+                    answer,
+                )
+                if f"{host} {local} typ host" not in answer:
+                    return {"error": "missing public candidate"}
+                return {"sdp": answer, "session": str(len(offers))}
+
+            channel.on("offer", offer)
+        await channel.request(
+            "hello",
+            timeout=90,
+            kind=kind,
+            name=name,
+            mode=opts.mode,
+            network=opts.network,
+            rate=opts.rate,
+            seconds=desktop.seconds,
+            tail_kbps=opts.tail_kbps,
+            sender=f"{host}:{port}",
+        )
+        if tx:
+            await asyncio.wait_for(tx.ready.wait(), 30)
+        probes = []
+        probing = asyncio.create_task(probe_forever(channel, probes))
+        stack.callback(probing.cancel)
+        iface = Iface(opts.iface)
+        iface.mark()
+        await asyncio.sleep(1.0)
+        await channel.request("start")
+        start = mono()
+        iface.begin()
+
+        def elapsed():
+            return (mono() - start) / 1000
+
+        source_hash = hashlib.sha256()
+        last_idr = -60
+        sent_bytes = 0
+        for index, _, _ in desktop.schedule():
+            due = desktop.due(index)
+            await asyncio.sleep(max(0, due - elapsed()))
+            if host_process and await host_process.refresh_requested():
+                refresh.set()
+            if index and elapsed() - due > 1 / 30:
+                continue
+            result = await asyncio.to_thread(
+                desktop.encode, index, refresh.is_set() and index - last_idr >= 16
+            )
+            if result is None:
+                continue
+            key, payload = result
+            if key:
+                last_idr = index
+                refresh.clear()
+            source_hash.update(payload)
+            stamps[index] = mono() / 1000
+            if host_process:
+                await host_process.write(index, int(key), payload)
+                sent_bytes += len(payload)
+            else:
+                if desktop.mode in ("eco", "auto", "quick"):
+                    sent = await tx.send(
+                        index,
+                        key,
+                        payload,
+                        eco=True,
+                        hold=desktop.encoder.hold_after,
+                        wide=bool(desktop.encoder.controller and desktop.encoder.controller.fast),
+                    )
+                else:
+                    sent = await tx.send(index, key, payload)
+                sent_bytes += len(payload) if sent else 0
+                if job.done():
+                    job.result()
+        await asyncio.sleep(max(0, desktop.seconds - elapsed()))
+        await asyncio.sleep(1.5)
+        iface.end()
+        viewer = await channel.request("stop", timeout=60)
+        if "error" in viewer:
+            raise RuntimeError(viewer["error"])
+        probing.cancel()
+        invalid = viewer.pop("invalid")
+        sender = {
+            "role": "sender",
+            "name": name,
+            "kind": kind,
+            "start": start,
+            "config": {
+                "network": opts.network,
+                "rate": opts.rate,
+                "mode": opts.mode,
+                "seed": 90 + opts.round,
+                "seconds": desktop.seconds,
+                "protect": desktop.protection,
+            },
+            "source": stamps,
+            "events": events,
+            "offers": offers,
+            "sha256": source_hash.hexdigest(),
+            "desktop": desktop.details(),
+            "sent_bytes": sent_bytes,
+            "probes": probes,
+            "iface": iface.data,
+        }
+    (opts.out / f"{name}.viewer.json").write_text(json.dumps(viewer))
+    (opts.out / f"{name}.sender.json").write_text(json.dumps(sender))
+    result = merge(sender, viewer)
+    target.write_text(json.dumps(result))
+    if invalid:
+        raise RuntimeError(f"invalid display: {invalid}")
+    print(
+        target.name,
+        "sent",
+        len(stamps) - 1,
+        "shown",
+        len({index for _, index in result["pixels"]}) - 1,
+        "complete",
+        result["complete"],
+        "clock",
+        json.dumps(result["clock"]),
+        "wire",
+        result["wire"],
+        flush=True,
+    )
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--control", required=True, help="viewer control ip:port")
+    p.add_argument("--local", required=True, help="tx worker ip:port on this host")
+    p.add_argument("--source", type=Path, required=True)
+    p.add_argument("--tailremote", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--mode", choices=("latest", "replay", "tail"), required=True)
+    p.add_argument("--network", choices=tuple(PROFILES), default="clean")
+    p.add_argument("--rate", type=int, default=500)
+    p.add_argument("--round", type=int, default=1, help="settle_bench round number; the seed is 90 + round")
+    p.add_argument("--tail-kbps", type=int)
+    p.add_argument("--native", type=Path, help="prebuilt TailRemote lab.so")
+    p.add_argument("--iface", help="interface toward the viewer for wire counters")
+    p.add_argument("--directory-port", type=int, default=45780)
+    opts = p.parse_args()
+    if opts.tail_kbps is not None and (opts.mode != "tail" or not 100 <= opts.tail_kbps <= opts.rate):
+        p.error("--tail-kbps applies to --mode tail only")
+    with tempfile.TemporaryDirectory() as tmp:
+        asyncio.run(run(opts, Path(tmp)))
+
+
+if __name__ == "__main__":
+    main()

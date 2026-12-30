@@ -1,0 +1,374 @@
+"""Receiver half of the two-host bench: directory, TURN, rx worker and the Chromium page.
+
+Runs on B. The sender connects to the control port, registers its tx worker,
+then sends "hello" with the trial description, waits for "ready", then sends
+"start" and "stop". Every viewer stamp is kept raw: monotonic seconds for
+Python rows, wall-clock ms for the page rows from mobility.html, with one
+wall/monotonic pair at "start" so merge_bench.py can map them onto the
+sender's clock.
+
+  NEARRTC_PAIR_KEY=... bench_viewer.py --bind 10.0.0.9 --peer 10.0.0.8 \
+      --source desk.i420 --tailremote tail --out trials [--trials 3]
+
+The rx worker's return path keeps the single-host shape: its packets go to a
+loopback forwarder that sends them through a TURN/TCP client and the local
+turnserver to the host. The directory therefore answers the viewer with the
+forwarder's address instead of the host's. The host's media reaches the rx
+worker through the same turnserver: the viewer advertises the relay address.
+"""
+
+import argparse
+import asyncio
+import base64
+import json
+import os
+import re
+import shutil
+import socket
+import sys
+import tempfile
+import time
+from contextlib import AsyncExitStack
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from aioice.turn import create_turn_endpoint
+from playwright.async_api import async_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from bench_channel import Channel, mono, on_probe  # noqa: E402
+from mobility import HERE, configure_turn, shutdown  # noqa: E402
+from resumption import ENTRY, Directory, Endpoint  # noqa: E402
+from settle_bench import PauseTrial  # noqa: E402
+
+LOCAL = "127.0.0.1"
+
+
+class Socket(asyncio.DatagramProtocol):
+    def __init__(self, callback):
+        self.datagram_received = callback
+
+
+def address(text):
+    ip, port = text.rsplit(":", 1)
+    return ip, int(port)
+
+
+def free_port(ip):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind((ip, 0))
+        return sock.getsockname()[1]
+
+
+async def turn_server(stack, relay_ip, peer):
+    """Local TURN/TCP server whose relays may reach only the host."""
+    turn = os.getenv("TURN_SERVER", "turnserver")
+    with socket.socket() as listener:
+        listener.bind((LOCAL, 0))
+        port = listener.getsockname()[1]
+    credential = os.urandom(24).hex()
+    tmp = Path(tempfile.mkdtemp(prefix="bench-turn-"))
+    stack.callback(shutil.rmtree, tmp, ignore_errors=True)
+    config = tmp / "turnserver.conf"
+    config.write_text(
+        "\n".join(
+            [
+                "listening-ip=127.0.0.1",
+                f"relay-ip={relay_ip}",
+                f"listening-port={port}",
+                "realm=bench.local",
+                "lt-cred-mech",
+                f"user=lab:{credential}",
+                "no-tls",
+                "no-dtls",
+                "no-cli",
+                "no-udp",
+                "no-multicast-peers",
+                "relay-threads=1",
+                "denied-peer-ip=0.0.0.0-255.255.255.255",
+                f"allowed-peer-ip={peer}",
+                "allow-loopback-peers",
+                "fingerprint",
+                "log-file=stdout",
+                f"pidfile={tmp}/turn.pid",
+            ]
+        )
+        + "\n"
+    )
+    relay = await asyncio.create_subprocess_exec(
+        turn,
+        "-c",
+        str(config),
+        cwd=tmp,
+        env={**os.environ, "LD_LIBRARY_PATH": os.getenv("TURN_LIB", "")},
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    stack.push_async_callback(shutdown, relay)
+    if relay.returncode is not None:
+        raise RuntimeError("local TURN failed to start")
+    return port, credential
+
+
+class Forwarder(Directory):
+    """Answer the viewer with the loopback forwarder instead of the host's address."""
+
+    def __init__(self, secret):
+        super().__init__(secret)
+        self.forwarder = None
+
+    def register(self, entry, serial, now):
+        answer = super().register(entry, serial, now)
+        if entry[0] == 1 and self.forwarder and len(answer) == 32 + ENTRY.size:
+            peer = bytearray(answer[32:])
+            peer[17:21] = socket.inet_aton(self.forwarder[0])
+            peer[21:23] = self.forwarder[1].to_bytes(2, "big")
+            answer = answer[:32] + bytes(peer)
+        return answer
+
+
+class Relay:
+    """The viewer's TURN/TCP last hop: rx worker -> forwarder -> TURN client -> host."""
+
+    def __init__(self, turn, credential, peer, rx):
+        self.turn, self.credential, self.peer, self.rx = turn, credential, peer, rx
+        self.client = self.out = None
+        self.address = None  # where the turnserver relays from; advertised to the host
+
+    async def allocate(self):
+        self.client, _ = await create_turn_endpoint(
+            lambda: Socket(self.from_turn), (LOCAL, self.turn), "lab", self.credential, transport="tcp"
+        )
+        self.address = self.client.get_extra_info("sockname")
+
+    async def bind(self, stack):
+        transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+            lambda: Socket(self.from_viewer), local_addr=(LOCAL, 0)
+        )
+        transport.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2**21)
+        stack.callback(transport.close)
+        self.out = transport
+        return transport.get_extra_info("sockname")
+
+    def from_viewer(self, data, addr):
+        if addr == self.rx and self.client:
+            self.client.sendto(data, self.peer)
+
+    def from_turn(self, data, addr):
+        if addr == self.peer and self.out and not self.out.is_closing():
+            self.out.sendto(data, self.rx)
+
+    def close(self):
+        if self.client:
+            self.client.close()
+
+
+class Trial:
+    def __init__(self, opts, secret, directory, pw, hello, out):
+        self.opts, self.secret, self.directory, self.pw = opts, secret, directory, pw
+        self.hello, self.out = hello, out
+        self.kind = hello["kind"]
+        self.name = hello["name"]
+        self.stack = AsyncExitStack()
+        self.page = self.browser = self.rx = self.job = self.relay = self.channel = None
+        self.received, self.events, self.offers, self.rx_ids, self.page_errors = [], [], [], [], []
+        self.stream = bytearray()
+        self.start = self.epoch = None
+
+    def log(self, name):
+        self.events.append([mono() / 1000, name])
+
+    async def open(self, channel):
+        self.channel = channel
+        stack = self.stack
+        turn, credential = await turn_server(stack, self.opts.bind, self.opts.peer)
+        desktop = PauseTrial(
+            self.opts.source,
+            self.out / (self.name + ".viewer.json"),
+            self.hello["rate"],
+            # The TailRemote page needs only the settle arm's flags: reference
+            # frames and the retained last image.
+            "settle" if self.kind == "tail" else self.hello["mode"],
+            None,
+            self.hello["network"],
+            tail_kbps=self.hello.get("tail_kbps"),
+        )
+        desktop.open()
+        if self.kind == "near":
+            rx = (self.opts.bind, free_port(self.opts.bind))
+            self.relay = Relay(turn, credential, address(self.hello["sender"]), rx)
+            await self.relay.allocate()
+            self.directory.forwarder = await self.relay.bind(stack)
+            self.rx = Endpoint(
+                self.secret,
+                (self.opts.bind, self.opts.directory_port),
+                False,
+                rx,
+                advertised=lambda: self.relay.address,
+                on_frame=self.show,
+                event=lambda name: self.log("rx " + name),
+            )
+            self.job = asyncio.create_task(self.rx.run())
+            stack.callback(self.job.cancel)
+
+        async def route(r):
+            u = urlsplit(r.request.url).path
+            if u == "/":
+                return await r.fulfill(path=HERE / "mobility.html")
+            if re.fullmatch(r"/[a-z0-9-]+\.js", u):
+                return await r.fulfill(path=self.opts.tailremote / "web" / u[1:])
+            if u == "/api/offer" and self.kind == "tail":
+                self.offers.append(mono() / 1000)
+                reply = await self.channel.request("offer", sdp=r.request.post_data_json["sdp"])
+                if "error" in reply:
+                    return await r.fulfill(status=503, json={"error": reply["error"]})
+                return await r.fulfill(json={"sdp": reply["sdp"], "sessionID": str(len(self.offers))})
+            if r.request.method == "DELETE":
+                return await r.fulfill(json={})
+            await r.abort()
+
+        self.browser = await self.pw.chromium.launch(
+            executable_path=shutil.which("chromium"), headless=True
+        )
+        stack.push_async_callback(self.browser.close)
+        new = await self.browser.new_page(viewport={"width": 800, "height": 500})
+        await configure_turn(new, turn, credential)
+        new.on("pageerror", lambda exc: self.page_errors.append([time.time() * 1000, str(exc)]))
+        await new.route("**/*", route)
+        profile = (
+            "&main=1"
+            if desktop.mode in ("lean", "eco", "auto", "quick") and desktop.info["target"] < 375
+            else ""
+        )
+        await new.goto(f"http://127.0.0.1/?qhd&view=paced{profile}", wait_until="domcontentloaded")
+        await new.evaluate("window.multisize=true;window.grabDesktop=true")
+        await desktop.install(new)
+        self.page = new
+        if self.kind == "tail":
+            await asyncio.wait_for(new.evaluate("window.begin()"), 8)
+            await new.wait_for_function("log.states.some(s=>s[1]==='connected')", timeout=15000)
+        else:
+            await new.evaluate("document.querySelector('#screen').hidden=true")
+            await asyncio.wait_for(self.rx.ready.wait(), 30)
+        self.log("browser_ready")
+
+    async def show(self, index, key, payload):
+        self.received.append([mono() / 1000, index])
+        self.rx_ids.append(index)
+        self.stream.extend(payload)
+        await self.page.evaluate(
+            "x=>window.pushNear(x)", [index, key, base64.b64encode(payload).decode()]
+        )
+
+    async def begin(self):
+        self.start = mono()
+        self.epoch = {"wall": time.time() * 1000, "mono": self.start}
+
+    async def collect(self):
+        captures = {}
+        for slot, index, png in await self.page.evaluate("window.desktopPNGs()"):
+            captures[str(slot)] = index
+            (self.out / f"{self.name}.{slot}.png").write_bytes(base64.b64decode(png))
+        (self.out / f"{self.name}.h264").write_bytes(self.stream)
+        data = await self.page.evaluate("window.log")
+        invalid = data["errors"][:2] + self.page_errors[:2] if data["errors"] or self.page_errors else []
+        return {
+            "invalid": invalid if invalid or not data[self.kind] else [],
+            "role": "viewer",
+            "name": self.name,
+            "kind": self.kind,
+            "start": self.start,
+            "epoch": self.epoch,
+            "received": self.received,
+            "events": self.events,
+            "offers": self.offers,
+            "stats": data["stats"],
+            "pixels": data[self.kind],
+            "states": data["states"],
+            "errors": data["errors"] + self.page_errors,
+            "repaired": self.rx.repaired if self.rx else None,
+            "complete": self.rx.complete if self.rx else None,
+            "rx_ids": self.rx_ids,
+            "captures": captures,
+            "relay": "%s:%d" % self.relay.address if self.relay else None,
+        }
+
+    async def close(self):
+        if self.relay:
+            self.relay.close()
+        if self.directory:
+            self.directory.forwarder = None
+        await self.stack.aclose()
+
+
+async def serve(opts):
+    secret = bytes.fromhex(os.environ.pop("NEARRTC_PAIR_KEY", ""))
+    if len(secret) != 32:
+        raise SystemExit("NEARRTC_PAIR_KEY must contain a random 32-byte hex pairing secret")
+    opts.out.mkdir(parents=True, exist_ok=True)
+    async with AsyncExitStack() as stack:
+        pw = await stack.enter_async_context(async_playwright())
+        viewer = Forwarder(secret)
+        server = await asyncio.start_server(viewer.handle, opts.bind, opts.directory_port)
+        stack.callback(server.close)
+        served = 0
+
+        async def control(reader, writer):
+            nonlocal served
+            channel = await Channel(reader, writer).start()
+            trial = None
+
+            async def hello(msg):
+                nonlocal trial
+                trial = Trial(opts, secret, viewer, pw, msg, opts.out)
+                try:
+                    await trial.open(channel)
+                except BaseException:
+                    await trial.close()
+                    trial = None
+                    raise
+                return {"ready": True}
+
+            async def start(msg):
+                await trial.begin()
+                return {}
+
+            async def stop(msg):
+                nonlocal served
+                result = await trial.collect()
+                await trial.close()
+                served += 1
+                return result
+
+            channel.on("hello", hello)
+            channel.on("probe", on_probe)
+            channel.on("start", start)
+            channel.on("stop", stop)
+            await channel.closed.wait()
+            if trial:
+                await trial.close()
+
+        server = await asyncio.start_server(control, opts.bind, opts.control_port)
+        stack.callback(server.close)
+        print("viewer ready", opts.bind, opts.control_port, flush=True)
+        while not opts.trials or served < opts.trials:
+            await asyncio.sleep(0.5)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--bind", required=True, help="viewer IPv4 for directory, control and media")
+    p.add_argument("--peer", required=True, help="host IPv4 the TURN relays may reach")
+    p.add_argument("--source", type=Path, required=True)
+    p.add_argument("--tailremote", type=Path, required=True, help="pinned TailRemote checkout (web assets)")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--directory-port", type=int, default=45780)
+    p.add_argument("--control-port", type=int, default=45790)
+    p.add_argument("--trials", type=int, default=0, help="exit after this many trials (0: serve until killed)")
+    opts = p.parse_args()
+    asyncio.run(serve(opts))
+
+
+if __name__ == "__main__":
+    main()
