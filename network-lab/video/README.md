@@ -150,6 +150,10 @@ decoding and recording. Distinguish receipt, display flips and captured frames.
 
 ### Separate hosts (untested)
 
+A scripted two-host round over `resumption.py` (directory, viewer, sender,
+arrival timestamps per chunk) is in [multihost/](multihost/README.md); the first
+measured run and its limits are in [docs/VIDEO_ROUND1_ZH.md](../../docs/VIDEO_ROUND1_ZH.md).
+
 Use an isolated trusted lab. Give each endpoint the same fresh 32-byte random
 hex-encoded secret in NEARRTC_VIDEO_KEY via a secret manager for one run.
 The Python endpoints authenticate each frame with AES-GCM and its frame ID.
