@@ -37,7 +37,7 @@ from playwright.async_api import async_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from bench_channel import Channel, mono, on_probe  # noqa: E402
+from bench_channel import LIMIT, Channel, mono, on_probe  # noqa: E402
 from mobility import HERE, configure_turn, shutdown  # noqa: E402
 from resumption import ENTRY, Directory, Endpoint  # noqa: E402
 from settle_bench import PauseTrial  # noqa: E402
@@ -349,7 +349,7 @@ async def serve(opts):
             if trial:
                 await trial.close()
 
-        server = await asyncio.start_server(control, opts.bind, opts.control_port)
+        server = await asyncio.start_server(control, opts.bind, opts.control_port, limit=LIMIT)
         stack.callback(server.close)
         print("viewer ready", opts.bind, opts.control_port, flush=True)
         while not opts.trials or served < opts.trials:

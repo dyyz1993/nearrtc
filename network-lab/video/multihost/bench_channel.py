@@ -15,6 +15,11 @@ import json
 import time
 
 
+# The viewer's final reply carries the whole trial (every frame row), so the
+# line limit must be far above asyncio's 64 KiB default.
+LIMIT = 64 << 20
+
+
 def mono():
     return time.monotonic() * 1000
 
@@ -80,7 +85,7 @@ class Channel:
 
 
 async def connect(addr):
-    reader, writer = await asyncio.open_connection(*addr)
+    reader, writer = await asyncio.open_connection(*addr, limit=LIMIT)
     return await Channel(reader, writer).start()
 
 
