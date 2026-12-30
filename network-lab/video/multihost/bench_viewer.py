@@ -301,8 +301,11 @@ class Trial:
             (self.out / f"{self.name}.{slot}.png").write_bytes(base64.b64decode(png))
         (self.out / f"{self.name}.h264").write_bytes(self.stream)
         data = await asyncio.wait_for(self.page.evaluate("window.log"), 45)
+        stats = data["stats"]
         self.trace(
             f"stop: {len(data[self.kind])} pictures, {len(self.received)} received, "
+            f"decoded {len(stats['decoded'])}, callbacks {stats['callbacks']}, writes {stats['writes']}, "
+            f"invalid {stats['invalid']}, errors {data['errors'][:2]}{self.page_errors[:2]}, "
             f"relay {self.relay.counts if self.relay else None}, states {data['states'][-3:]}"
         )
         invalid = data["errors"][:2] + self.page_errors[:2] if data["errors"] or self.page_errors else []
@@ -329,8 +332,14 @@ class Trial:
         }
 
     async def close(self):
+        if self.job:
+            self.job.cancel()
         if self.relay:
-            self.relay.close()
+            # Stop forwarding before the allocation goes away, or every pulse
+            # of the still-running worker lands on a closed transport.
+            client, self.relay.client = self.relay.client, None
+            if client:
+                client.close()
         if self.directory:
             self.directory.forwarder = None
         await self.stack.aclose()
@@ -371,13 +380,10 @@ async def serve(opts):
             async def stop(msg):
                 nonlocal served
                 result = await trial.collect()
-                # Chromium or the TURN server may hang on teardown; the reply
-                # must not wait for it.
-                try:
-                    await asyncio.wait_for(trial.close(), 20)
-                except asyncio.TimeoutError:
-                    trial.trace("close timed out")
                 served += 1
+                # Teardown runs on its own: Playwright's browser.close() may
+                # swallow cancellation on macOS, and the reply must not wait.
+                asyncio.create_task(trial.close())
                 return result
 
             channel.on("hello", hello)
