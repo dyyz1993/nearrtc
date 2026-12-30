@@ -44,6 +44,9 @@ from settle_bench import PauseTrial  # noqa: E402
 from shaper import Shape  # noqa: E402
 
 LOCAL = "127.0.0.1"
+# The quick modes' snapshot slots (settle_bench.PauseTrial.install), reused
+# for TailRemote's screenshot captures.
+SHOT_SLOTS = (72, 92, 116, 138, 312, 362, 386, 408)
 
 
 class Socket(asyncio.DatagramProtocol):
@@ -183,6 +186,8 @@ class Trial:
         self.received, self.events, self.offers, self.rx_ids, self.page_errors = [], [], [], [], []
         self.stream = bytearray()
         self.start = self.epoch = None
+        self.shots = None
+        self.shot_slots = {}
 
     def log(self, name):
         self.events.append([mono() / 1000, name])
@@ -273,7 +278,11 @@ class Trial:
             args=["--disable-gpu", "--disable-accelerated-video-decode"],
         )
         stack.push_async_callback(self.browser.close)
-        new = await self.browser.new_page(viewport={"width": 800, "height": 500})
+        # The TailRemote stream is drawn by the browser into #screen at its
+        # native size, so the slot screenshots below need a full-size viewport.
+        new = await self.browser.new_page(
+            viewport={"width": 1920, "height": 1080} if self.kind == "tail" else {"width": 800, "height": 500}
+        )
         await configure_turn(new, turn, credential)
         new.on("pageerror", lambda exc: self.page_errors.append([time.time() * 1000, str(exc)]))
         await new.route("**/*", route)
@@ -308,10 +317,33 @@ class Trial:
     async def begin(self):
         self.start = mono()
         self.epoch = {"wall": time.time() * 1000, "mono": self.start}
+        if self.kind == "tail":
+            self.shots = asyncio.create_task(self.shot_slots_task())
+
+    async def shot_slots_task(self):
+        """Element screenshots at the near arms' snapshot slots.
+
+        The browser decodes the TailRemote stream itself, so there is no
+        VideoFrame to clone; a screenshot of #screen 200 ms after each slot
+        gives the text-SSIM scorer the same files the near arms produce."""
+        for slot in SHOT_SLOTS:
+            due = self.start + slot * 1000 / 60 + 200
+            await asyncio.sleep(max(0, (due - mono()) / 1000))
+            try:
+                await self.page.locator("#screen").screenshot(
+                    path=str(self.out / f"{self.name}.{slot}.png")
+                )
+            except Exception as exc:  # the trial goes on without the shot
+                self.trace(f"shot {slot} failed: {exc!r}")
+                continue
+            self.shot_slots[str(slot)] = -1
+            self.trace(f"shot {slot}")
 
     async def collect(self):
         self.trace("stop: collecting")
-        captures = {}
+        if self.shots and not self.shots.done():
+            self.shots.cancel()
+        captures = dict(self.shot_slots)
         pngs = await asyncio.wait_for(self.page.evaluate("window.desktopPNGs()"), 45)
         for slot, index, png in pngs:
             captures[str(slot)] = index
@@ -353,6 +385,8 @@ class Trial:
     async def close(self):
         if self.job:
             self.job.cancel()
+        if self.shots:
+            self.shots.cancel()
         if self.relay:
             # Stop forwarding before the allocation goes away, or every pulse
             # of the still-running worker lands on a closed transport.

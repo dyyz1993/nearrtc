@@ -437,6 +437,11 @@ async def main():
         help="limit slow refinement credit in quick mode (1..135 kbps, default 135)",
     )
     p.add_argument(
+        "--desktop-fast-cap",
+        type=int,
+        help="ceiling on the recovered rate in quick mode (245..4500 kbps, default 4500)",
+    )
+    p.add_argument(
         "--desktop-replay",
         action="store_true",
         help="recover short bursts with a bounded motion history, implies --desktop-quick (update both endpoints)",
@@ -455,6 +460,10 @@ async def main():
         not args.desktop_quick or not 1 <= args.desktop_refill_kbps <= 135
     ):
         p.error("--desktop-refill-kbps requires --desktop-quick and a value in 1..135")
+    if args.desktop_fast_cap is not None and (
+        not args.desktop_quick or not 245 <= args.desktop_fast_cap <= 4500
+    ):
+        p.error("--desktop-fast-cap requires --desktop-quick and a value in 245..4500")
     if args.desktop_quick:
         args.desktop_auto = True
     controller = None
@@ -468,6 +477,7 @@ async def main():
             replay=args.desktop_replay,
             latest=args.desktop_latest,
             refill_kbps=args.desktop_refill_kbps or 135,
+            **({"fast_cap_kbps": args.desktop_fast_cap} if args.desktop_fast_cap else {}),
         )
         args.desktop_kbps = controller.base_rate
         args.desktop_eco = True

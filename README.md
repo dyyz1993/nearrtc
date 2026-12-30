@@ -2,7 +2,7 @@
 
 A multipath-first, low-latency real-time transport engine for Nearo.
 
-[中文交接文档 · 本地复测与多机测试](docs/VIDEO_HANDOFF_ZH.md)
+[中文交接文档 · 本地复测与多机测试](docs/VIDEO_HANDOFF_ZH.md) · [视频用法与现状（怎么跑、验到哪、还差什么）](docs/VIDEO_USAGE_ZH.md)
 
 **V0.1:** Public; Linux x86-64; bidirectional; Direct-first; up to 10 Relay paths; standard WebRTC browser interoperability; multipath scheduling first.
 

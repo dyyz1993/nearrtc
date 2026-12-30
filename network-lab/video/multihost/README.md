@@ -53,6 +53,10 @@ distinguish". `wire` comes from the sender's interface counters; `injected`,
 applies (`--network moving` runs 20 s of motion); only its outage windows are not
 emulated. See the [P1 design](../../../docs/plans/2026-12-30-p1-two-host-timeline-design.md).
 
+`FAST_CAP=1000` (env for `bench.sh sender latest|replay`) caps the controller's
+recovered (fast) rate at 1000 kbps instead of 4500 and paces at 4/3 of the cap; the
+trial file gets a `-fc<kbps>` suffix and `desktop.fast_cap_kbps` records the value.
+
 `SHAPE="delay=155,loss=1,rate=500"` (env for `bench.sh sender <mode>`) shapes the
 path without netem — the fleet's Linux containers have neither `sch_netem` nor
 `sch_tbf`. `delay` is milliseconds one way on both directions, `loss` percent per
@@ -72,6 +76,31 @@ Phases change the shape from a given second of the trial, separated by `+`:
 and blacks out from 8 s (`rate=0` drops everything, counted as `blackout`); `delay`,
 `loss` and `rate` may each be overridden per phase. The phase clock starts at the
 `start` reply, on the forwarder's own loop clock.
+
+Path changes (P3) need endpoints whose address changes while the processes keep
+running, which the bench cannot do: it pins each side's address in `--local`. Use
+the resumption CLI with `--local 0.0.0.0:<port>` (it advertises the source address
+the OS picks toward the directory) inside namespaces from `p3net.sh`:
+
+    p3net.sh up                     # nearrtc-p3a / nearrtc-p3b behind a bridge; directory at 10.77.0.254
+    # The directory stays in the host namespace at its stable address; the
+    # endpoints run inside the namespaces as an unprivileged user:
+    resumption.py directory 10.77.0.254:45780
+    sudo -u lab ip netns exec nearrtc-p3a ... resumption.py sender 10.77.0.254:45780 --local 0.0.0.0:45782 --desktop-i420 --desktop-latest
+    sudo -u lab ip netns exec nearrtc-p3b ... resumption.py viewer 10.77.0.254:45780 --local 0.0.0.0:45781 |
+      python3 -B frame_clock.py --out frames.txt > summary.json
+    p3net.sh a-move | b-move | ab-move | a-link down && sleep 2 && p3net.sh a-link up
+    p3net.sh down
+
+`a-move` takes the sender's path 1 down and brings path 2 up (a new address, like
+Wi-Fi to Ethernet); `*-link` bounces the link and keeps the address. The script
+only touches `nearrtc-p3*` names, needs passwordless sudo for `ip`, refuses a
+subnet the host already routes (`P3_SUBNET` overrides it) and rolls back a failed
+`up`. `frame_clock.py` stamps every decoded picture with CLOCK_MONOTONIC in ms
+(system-wide on Linux) and prints the gaps of 150 ms or more; line the move up
+with the gap it caused by stamping the move the same way. `bench.sh sender <mode>
+--seconds 60` stretches a moving trial when a link event should land inside a
+bench trial. Results: [P3 结果页](../../../docs/VIDEO_P3_SWITCH_ZH.md).
 
 On Ubuntu 24.04 containers `python3.12 -m venv` needs `python3.12-venv`, and when
 rustup has no default toolchain the scripts export `RUSTUP_TOOLCHAIN=stable`, which
@@ -95,3 +124,20 @@ tick every 15.6 ms unless raised, so a pacer spacing below one tick (8 ms at
 1 Mbit/s) can come out at a tick; the tests allow for it, and shaped Windows
 runs should state it. `bench.sh` needs a POSIX shell (Git Bash) and the viewer
 stops by itself after `--trials N` as on macOS.
+
+### Reading the results
+
+Four scripts turn a trials directory into the tables the results pages use
+(run from `network-lab/video`, all stdlib except `text_ssim.py`):
+
+    python3 -B multihost/analyze_metrics.py 'bench/trials/*.json' > metrics.jsonl   # one line per trial
+    python3 -B multihost/table.py metrics-*.jsonl > table.md                          # three-arm table, mean (range) per cell
+    python3 -B multihost/analyze_switch.py "$WORK_DIR" > p3.jsonl                     # path-change events vs. their presentation gap
+    python3 -B multihost/text_ssim.py --source lab/focus/desk.i420 bench/trials > ssim.jsonl   # slot captures, needs av/cv2/numpy
+
+`analyze_metrics.py` takes shell-expanded trial files (not a bare directory);
+`table.py` aggregates every trial sharing a shape string and an arm, so pass
+several rounds' metrics to raise `n`; trials with a fast cap (`-fc<kbps>`) or a
+stretched duration (`-s<seconds>`) get their own rows. `text_ssim.py` scores
+only native 1080p captures, which every arm produces through the page's
+`desktopPNGs()`.
