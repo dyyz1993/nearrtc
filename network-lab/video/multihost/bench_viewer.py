@@ -61,7 +61,7 @@ def free_port(ip):
         return sock.getsockname()[1]
 
 
-async def turn_server(stack, relay_ip, peer):
+async def turn_server(stack, relay_ip, peer, log=None):
     """Local TURN/TCP server whose relays may reach only the host."""
     turn = os.getenv("TURN_SERVER", "turnserver")
     with socket.socket() as listener:
@@ -91,6 +91,7 @@ async def turn_server(stack, relay_ip, peer):
                 "allow-loopback-peers",
                 "fingerprint",
                 "log-file=stdout",
+                "verbose",
                 f"pidfile={tmp}/turn.pid",
             ]
         )
@@ -102,8 +103,8 @@ async def turn_server(stack, relay_ip, peer):
         str(config),
         cwd=tmp,
         env={**os.environ, "LD_LIBRARY_PATH": os.getenv("TURN_LIB", "")},
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
+        stdout=log or asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.STDOUT if log else asyncio.subprocess.DEVNULL,
     )
     stack.push_async_callback(shutdown, relay)
     if relay.returncode is not None:
@@ -138,6 +139,7 @@ class Relay:
         self.turn, self.credential, self.peer, self.rx = turn, credential, peer, rx
         self.client = self.out = None
         self.address = None  # where the turnserver relays from; advertised to the host
+        self.counts = [0, 0]  # datagrams rx -> TURN client, TURN client -> rx
 
     async def allocate(self):
         self.client, _ = await create_turn_endpoint(
@@ -156,10 +158,12 @@ class Relay:
 
     def from_viewer(self, data, addr):
         if addr == self.rx and self.client:
+            self.counts[0] += 1
             self.client.sendto(data, self.peer)
 
     def from_turn(self, data, addr):
         if addr == self.peer and self.out and not self.out.is_closing():
+            self.counts[1] += 1
             self.out.sendto(data, self.rx)
 
     def close(self):
@@ -189,7 +193,9 @@ class Trial:
         self.channel = channel
         stack = self.stack
         self.trace("hello: turn")
-        turn, credential = await turn_server(stack, self.opts.bind, self.opts.peer)
+        log = open(self.out / "raw" / f"{self.name}.turn.log", "wb")
+        stack.callback(log.close)
+        turn, credential = await turn_server(stack, self.opts.bind, self.opts.peer, log)
         desktop = PauseTrial(
             self.opts.source,
             self.out / "raw" / (self.name + ".viewer.json"),
@@ -203,7 +209,10 @@ class Trial:
         )
         desktop.open()
         if self.kind == "near":
-            rx = (self.opts.bind, free_port(self.opts.bind))
+            # The rx worker only talks to the loopback forwarder, so it binds
+            # loopback; macOS refuses sends from a loopback socket to the
+            # machine's own Tailscale address.
+            rx = (LOCAL, free_port(LOCAL))
             self.relay = Relay(turn, credential, address(self.hello["sender"]), rx)
             await self.relay.allocate()
             self.directory.forwarder = await self.relay.bind(stack)
@@ -313,6 +322,7 @@ class Trial:
             "rx_ids": self.rx_ids,
             "captures": captures,
             "relay": "%s:%d" % self.relay.address if self.relay else None,
+            "relay_counts": self.relay.counts if self.relay else None,
         }
 
     async def close(self):
@@ -358,7 +368,12 @@ async def serve(opts):
             async def stop(msg):
                 nonlocal served
                 result = await trial.collect()
-                await trial.close()
+                # Chromium or the TURN server may hang on teardown; the reply
+                # must not wait for it.
+                try:
+                    await asyncio.wait_for(trial.close(), 20)
+                except asyncio.TimeoutError:
+                    trial.trace("close timed out")
                 served += 1
                 return result
 
