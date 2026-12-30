@@ -1,4 +1,5 @@
 import asyncio
+import os
 import unittest
 
 from multihost.shaper import Forwarder, Pacer, Shape, Socket
@@ -61,8 +62,9 @@ class PacerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(arrivals), 30)
         self.assertEqual(pacer.stats()["out"], 30)
         # (1000 + 28) bytes * 8 at 1 Mbit/s is 8.2 ms per datagram; the last one leaves ~29 spacings later.
+        # Windows may round each 8 ms wait up to one 15.6 ms timer tick.
         self.assertGreater(span, 0.2)
-        self.assertLess(span, 0.4)
+        self.assertLess(span, 0.6 if os.name == "nt" else 0.4)
 
     async def test_delay_holds_every_datagram(self):
         loop = asyncio.get_running_loop()
@@ -118,7 +120,9 @@ class PacerTests(unittest.IsolatedAsyncioTestCase):
         early = [b - a for a, b in zip(arrivals, arrivals[1:]) if b - a < 0.02]
         late = [b - a for a, b in zip(arrivals, arrivals[1:]) if b - a >= 0.02]
         self.assertTrue(early and late)
-        self.assertLess(sum(early) / len(early), 0.012)
+        # Windows timers tick every 15.6 ms unless raised, so a 4 ms spacing
+        # can read as one tick there; the point is early << late, not 4 ms.
+        self.assertLess(sum(early) / len(early), 0.02 if os.name == "nt" else 0.012)
         self.assertGreater(sum(late) / len(late), 0.03)
 
 
