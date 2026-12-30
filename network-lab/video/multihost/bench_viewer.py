@@ -112,7 +112,10 @@ async def turn_server(stack, relay_ip, peer):
 
 
 class Forwarder(Directory):
-    """Answer the viewer with the loopback forwarder instead of the host's address."""
+    """Answer the viewer with the loopback forwarder instead of the host's address.
+
+    Roles follow resumption.ENTRY: 1 is the sender, 0 the viewer, so the
+    rewrite applies when the viewer registers and asks about the host."""
 
     def __init__(self, secret):
         super().__init__(secret)
@@ -120,7 +123,7 @@ class Forwarder(Directory):
 
     def register(self, entry, serial, now):
         answer = super().register(entry, serial, now)
-        if entry[0] == 1 and self.forwarder and len(answer) == 32 + ENTRY.size:
+        if entry[0] == 0 and self.forwarder and len(answer) == 32 + ENTRY.size:
             peer = bytearray(answer[32:])
             peer[17:21] = socket.inet_aton(self.forwarder[0])
             peer[21:23] = self.forwarder[1].to_bytes(2, "big")
@@ -227,12 +230,13 @@ class Trial:
             if u == "/api/offer" and self.kind == "tail":
                 self.offers.append(mono() / 1000)
                 self.trace(f"offer #{len(self.offers)} -> sender")
+                sent = mono()
                 try:
-                    reply = await self.channel.request("offer", sdp=r.request.post_data_json["sdp"])
+                    reply = await self.channel.request("offer", timeout=40, sdp=r.request.post_data_json["sdp"])
                 except (ChannelError, asyncio.TimeoutError) as exc:
                     self.trace(f"offer #{len(self.offers)} failed: {exc!r}")
                     return await r.fulfill(status=503, json={"error": str(exc)})
-                self.trace(f"offer #{len(self.offers)} answered")
+                self.trace(f"offer #{len(self.offers)} answered after {mono() - sent:.0f} ms")
                 return await r.fulfill(json={"sdp": reply["sdp"], "sessionID": str(len(self.offers))})
             if r.request.method == "DELETE":
                 return await r.fulfill(json={})
@@ -257,8 +261,10 @@ class Trial:
         await desktop.install(new)
         self.page = new
         if self.kind == "tail":
-            await asyncio.wait_for(new.evaluate("window.begin()"), 8)
-            await new.wait_for_function("log.states.some(s=>s[1]==='connected')", timeout=15000)
+            # The offer round trip crosses the control channel to the sender's
+            # host process; allow longer than the single-host harness.
+            await asyncio.wait_for(new.evaluate("window.begin()"), 45)
+            await new.wait_for_function("log.states.some(s=>s[1]==='connected')", timeout=30000)
         else:
             await new.evaluate("document.querySelector('#screen').hidden=true")
             await asyncio.wait_for(self.rx.ready.wait(), 30)
