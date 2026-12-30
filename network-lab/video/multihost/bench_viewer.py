@@ -388,6 +388,9 @@ async def serve(opts):
             async def stop(msg):
                 nonlocal served
                 result = await trial.collect()
+                # Keep the viewer's half on disk even if the reply is lost on
+                # the way back; merge_bench.py can run later from both files.
+                (opts.out / "raw" / f"{trial.name}.viewer.json").write_text(json.dumps(result))
                 served += 1
                 # Teardown runs on its own: Playwright's browser.close() may
                 # swallow cancellation on macOS, and the reply must not wait.

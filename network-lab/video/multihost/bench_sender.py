@@ -219,9 +219,7 @@ async def run(opts, tmp):
         await asyncio.sleep(max(0, desktop.seconds - elapsed()))
         await asyncio.sleep(1.5)
         iface.end()
-        viewer = await channel.request("stop", timeout=60)
         probing.cancel()
-        invalid = viewer.pop("invalid")
         sender = {
             "role": "sender",
             "name": name,
@@ -244,11 +242,14 @@ async def run(opts, tmp):
             "probes": probes,
             "iface": iface.data,
         }
-    # Raw halves go to a subfolder so the trial globs only see merged files.
-    raw = opts.out / "raw"
-    raw.mkdir(exist_ok=True)
+        # Both halves go to disk on their own side first, so a lost reply can
+        # still be merged later from the two files.
+        raw = opts.out / "raw"
+        raw.mkdir(exist_ok=True)
+        (raw / f"{name}.sender.json").write_text(json.dumps(sender))
+        viewer = await channel.request("stop", timeout=60)
+    invalid = viewer.pop("invalid")
     (raw / f"{name}.viewer.json").write_text(json.dumps(viewer))
-    (raw / f"{name}.sender.json").write_text(json.dumps(sender))
     result = merge(sender, viewer)
     target.write_text(json.dumps(result))
     if invalid:
