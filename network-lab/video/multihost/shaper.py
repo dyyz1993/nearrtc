@@ -220,10 +220,13 @@ class Forwarder:
     The worker learns its peer from the source of the first return packet, so
     a one-way forwarder in front of it is bypassed: the worker keeps sending
     straight to the viewer's relay. Here the forwarder binds the host address,
-    the viewer is told to return to it, and the worker only ever sees it. """
+    the viewer is told to return to it, and the worker only ever sees it.
+    TailRemote's host port is only known after its first answer and the page's
+    relay only after the page writes: both may be None at construction."""
 
-    def __init__(self, shape, host, dest=None):
+    def __init__(self, shape, host, dest=None, listen=None):
         self.host, self.dest = host, dest  # our worker's address, the viewer's relay
+        self.listen = listen  # bind here when the host address is not known yet
         self.transport = self.address = None
         self.out = Pacer(shape, self.to_viewer)  # host -> viewer
         # Same shape and phase clock, its own loss draws.
@@ -232,14 +235,20 @@ class Forwarder:
     async def bind(self):
         loop = asyncio.get_running_loop()
         self.transport, _ = await loop.create_datagram_endpoint(
-            lambda: Socket(self.receive), local_addr=(self.host[0], 0)
+            lambda: Socket(self.receive), local_addr=(self.listen or self.host[0], 0)
         )
         self.transport.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2**21)
         self.address = self.transport.get_extra_info("sockname")
         return self.address
 
     def receive(self, data, addr):
-        (self.out if addr == self.host else self.back).push(data)
+        if self.host is None or addr == self.host:
+            self.out.push(data)
+            return
+        if self.dest is None:
+            # TailRemote: the page's relay is whoever first writes to the forwarder.
+            self.dest = addr
+        self.back.push(data)
 
     def to_viewer(self, data):
         if not (self.dest and self.transport and not self.transport.is_closing()):
