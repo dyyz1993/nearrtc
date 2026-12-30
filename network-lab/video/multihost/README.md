@@ -22,6 +22,7 @@ nohup setsid bash selfcheck.sh > "$WORK_DIR/run.out" 2>&1 < /dev/null &
 | `summarize_arms.py` | — | any machine with the arm folders | per-arm means and per-run rows over `ab.sh` output, plus the `lab ...` switch line each worker logged |
 | `bench.sh` | P1 | A and B | `viewer-start`/`viewer-stop` on B (directory, TURN, rx worker, Chromium via `bench_viewer.py`), `sender <mode>` on A (`bench_sender.py`: one trial, clock probes, merge); defaults run both roles on one machine |
 | `merge_bench.py` | P1 | any machine with both halves | fits the viewer/sender clock offset from the control-channel probes and maps the raw `raw/*.sender.json` + `raw/*.viewer.json` halves onto the single-host trial schema with a `clock` section |
+| `shaper.py` | P2 | inside `bench_sender.py` / `bench_viewer.py` | user-space path shaping for the near arms: one-way delay, loss, rate cap and a queue limit; the sender's worker sends through a local forwarder, the viewer's TURN last hop paces the other direction |
 
 `round1.sh` reads the pairing key from `PAIR_KEY_FILE` (default `~/.nearrtc-pair.key`,
 64 hex chars, mode 600). Deliver it with `scp`, not on a command line: the whole
@@ -51,6 +52,18 @@ distinguish". `wire` comes from the sender's interface counters; `injected`,
 `score_replay.py` rejects these files by design. The source schedule still
 applies (`--network moving` runs 20 s of motion); only its outage windows are not
 emulated. See the [P1 design](../../../docs/plans/2026-12-30-p1-two-host-timeline-design.md).
+
+`SHAPE="delay=155,loss=1,rate=500"` (env for `bench.sh sender <mode>`) shapes the
+path without netem — the fleet's Linux containers have neither `sch_netem` nor
+`sch_tbf`. `delay` is milliseconds one way on both directions, `loss` percent per
+datagram, `rate` a kbit/s cap with a `queue` (ms of backlog, default 230) past
+which datagrams are dropped as overflow. The viewer adopts whatever shape the
+sender asks for in `hello`; start it with `--shape` to serve only that one. The
+control channel and the clock probes are not shaped, so `clock.error_ms` stays
+that of the real path and the shaped delay shows up in the cross-machine
+intervals exactly. Merged files gain a `shaper` section with both directions'
+counters, and `lost` = loss + overflow. NearRTC arms only: TailRemote's ICE
+candidates are not rewritten.
 
 On Ubuntu 24.04 containers `python3.12 -m venv` needs `python3.12-venv`, and when
 rustup has no default toolchain the scripts export `RUSTUP_TOOLCHAIN=stable`, which
