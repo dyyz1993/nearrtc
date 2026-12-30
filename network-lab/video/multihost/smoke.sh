@@ -22,7 +22,7 @@ mkdir -p "$out" "$WORK_DIR/bin"
 export PATH="$WORK_DIR/bin:$VENV/bin:$PATH"
 . "$VENV/bin/activate" || { echo "venv not found: $VENV" >&2; exit 1; }
 lab="$REPO/network-lab/video"
-: > "$out/summary.tsv"
+: > "$out/smoke.tsv"
 
 step() {
   local name=$1; shift
@@ -31,7 +31,7 @@ step() {
   "$@" > "$out/$name.log" 2>&1
   rc=$?
   end=$(date +%s)
-  printf '%s\t%s\t%ss\n' "$name" "$rc" "$((end - start))" | tee -a "$out/summary.tsv"
+  printf '%s\t%s\t%ss\n' "$name" "$rc" "$((end - start))" | tee -a "$out/smoke.tsv"
 }
 
 step apt bash -c 'sudo apt-get install -y -q libssl-dev libx264-dev coturn tesseract-ocr tesseract-ocr-eng fonts-noto-cjk fonts-dejavu-core'
@@ -65,4 +65,4 @@ step settle-bench python -B "$lab/settle_bench.py" "$work/tail" "$work/focus/des
 step score python -B "$lab/score_replay.py" "$work/smoke/trials" --latest --ocr --csv "$work/smoke/latest-results.csv"
 step report python -B "$lab/replay_report.py" "$work/smoke/trials" "$work/smoke/report.html" --latest
 step wc bash -c 'wc -l "'"$work"'/smoke/latest-results.csv"; sha256sum "'"$work"'/smoke/latest-results.csv"; ls -l "'"$work"'/smoke/report.html"'
-echo "ALL-DONE $(date -u +%FT%TZ)" | tee -a "$out/summary.tsv"
+echo "ALL-DONE $(date -u +%FT%TZ)" | tee -a "$out/smoke.tsv"

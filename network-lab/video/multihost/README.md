@@ -4,7 +4,7 @@ Scripts for the rounds described in [docs/VIDEO_HANDOFF_ZH.md](../../../docs/VID
 They assume the handoff setup: a clean checkout at `$REPO` (default `/tmp/nearrtc-video`),
 a venv at `$VENV` (default `~/.venvs/nearrtc-video`) and scratch space under `$WORK_DIR`
 (default `/tmp/nearrtc-video-p0`). Every script writes one log per step and appends
-`name<TAB>rc<TAB>seconds` to `$WORK_DIR/summary.tsv`, so launch it detached and poll the
+`name<TAB>rc<TAB>seconds` to `$WORK_DIR/<script>.tsv`, so launch it detached and poll the
 summary from the console instead of holding an SSH session open:
 
 ```bash
@@ -16,7 +16,8 @@ nohup setsid bash selfcheck.sh > "$WORK_DIR/run.out" 2>&1 < /dev/null &
 | `selfcheck.sh` | §3 | each Linux machine | env dump, `cargo build --release --bin neartc-video`, `cargo test`, Python unittest, `check_desktop.py`, `check_restarts.py`, `check_failover.py` |
 | `round1.sh` | §4 | A and B | `udp-probe`/`udp-echo` pre-check, then `dir-*`, `viewer-*`, `sender-*` start/stop with pidfiles, `status`, `stop-all` |
 | `tslog.py` | §4 | B | pass-through between `resumption.py viewer` and ffmpeg that logs `monotonic unix bytes` per chunk to `round1/viewer.ts` |
-| `smoke.sh` | §5 | one Linux machine | apt deps, Playwright Chromium + `chromium` shim, pinned upstream clones, 4K source, `settle_bench.py` smoke, OCR score, offline report |
+| `smoke.sh` | §5 | one Linux machine | apt deps, Playwright Chromium + `chromium` shim, pinned upstream clones, 4K source, `settle_bench.py` run, OCR score, offline report |
+| `analyze_gaps.py` | — | any machine with the trial JSONs | attributes every presentation gap in `settle_bench.py` output to encoder, transport, decoder or catch-up trimming, with `nack`/`replay` timing; `--frames LO HI` dumps the per-frame pipeline timestamps |
 
 `round1.sh` reads the pairing key from `PAIR_KEY_FILE` (default `~/.nearrtc-pair.key`,
 64 hex chars, mode 600). Deliver it with `scp`, not on a command line: the whole
@@ -29,7 +30,13 @@ Measuring from `viewer.ts`: stall lengths are receiver-local and exact; "time fr
 restart command to first chunk" crosses machines and carries clock drift. A group
 killed with TERM/KILL writes no `EOF` line, so split viewer sessions by the known
 restart instant. See [docs/VIDEO_ROUND1_ZH.md](../../../docs/VIDEO_ROUND1_ZH.md) for
-the first measured run and the numbers these scripts produced.
+the first measured run and [docs/VIDEO_LATEST_STALLS_ZH.md](../../../docs/VIDEO_LATEST_STALLS_ZH.md)
+for the stall attribution these scripts produced.
+
+`smoke.sh` takes the `settle_bench.py` arguments through `BENCH_ARGS` (default: the
+handoff's smoke, `--start 13 --rounds 1`). `--start N` runs seed `90 + N`; for example
+`BENCH_ARGS="--rates 500 --start 19 --rounds 4 --networks moving --modes latest replay tail --tail-kbps 300"`
+covers seeds 109–112. `score_replay.py --latest` needs all three modes per seed.
 
 On Ubuntu 24.04 containers `python3.12 -m venv` needs `python3.12-venv`, and when
 rustup has no default toolchain the scripts export `RUSTUP_TOOLCHAIN=stable`, which

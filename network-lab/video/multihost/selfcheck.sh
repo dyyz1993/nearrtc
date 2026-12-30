@@ -6,7 +6,7 @@
 # the account's rustup default).
 #
 # Every step writes <WORK_DIR>/<name>.log and appends name<TAB>rc<TAB>seconds to
-# <WORK_DIR>/summary.tsv. Launch detached and poll the summary from the console:
+# <WORK_DIR>/selfcheck.tsv. Launch detached and poll the summary from the console:
 #     nohup setsid bash selfcheck.sh > "$WORK_DIR/run.out" 2>&1 < /dev/null &
 #
 # Env (all optional): REPO, VENV, WORK_DIR, RUSTUP_TOOLCHAIN.
@@ -17,7 +17,7 @@ out=${WORK_DIR:-/tmp/nearrtc-video-p0}
 mkdir -p "$out"
 cd "$REPO" || { echo "repo not found: $REPO" >&2; exit 1; }
 . "$VENV/bin/activate" || { echo "venv not found: $VENV" >&2; exit 1; }
-: > "$out/summary.tsv"
+: > "$out/selfcheck.tsv"
 
 step() {
   local name=$1; shift
@@ -26,7 +26,7 @@ step() {
   "$@" > "$out/$name.log" 2>&1
   rc=$?
   end=$(date +%s)
-  printf '%s\t%s\t%ss\n' "$name" "$rc" "$((end - start))" | tee -a "$out/summary.tsv"
+  printf '%s\t%s\t%ss\n' "$name" "$rc" "$((end - start))" | tee -a "$out/selfcheck.tsv"
 }
 
 step env bash -c 'git rev-parse HEAD; uname -sm; nproc; free -h | sed -n 2p; df -h "$HOME" | tail -1; rustc -V; ffmpeg -version | head -1'
@@ -37,4 +37,4 @@ step py-unittest python -B -m unittest discover -s network-lab/video
 step check_desktop python -B network-lab/video/check_desktop.py
 step check_restarts python -B network-lab/video/check_restarts.py
 step check_failover python -B network-lab/video/check_failover.py
-echo "ALL-DONE $(date -u +%FT%TZ)" | tee -a "$out/summary.tsv"
+echo "ALL-DONE $(date -u +%FT%TZ)" | tee -a "$out/selfcheck.tsv"

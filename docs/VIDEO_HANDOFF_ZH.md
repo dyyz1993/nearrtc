@@ -1,10 +1,10 @@
 # NearRTC 视频实验交接与真机测试
 
-**接手入口** · [代码基线 50bd91c](https://github.com/dyyz1993/nearrtc/commit/50bd91c86f358ce3466f55ca133144807165164b) · [逐轮 CSV](../network-lab/video/latest-results.csv) · [测量方法](../network-lab/video/LATEST.md) · [视频实验索引](../network-lab/video/README.md) · [本地接手第一轮结果](VIDEO_ROUND1_ZH.md)
+**接手入口** · [代码基线 50bd91c](https://github.com/dyyz1993/nearrtc/commit/50bd91c86f358ce3466f55ca133144807165164b) · [逐轮 CSV](../network-lab/video/latest-results.csv) · [测量方法](../network-lab/video/LATEST.md) · [视频实验索引](../network-lab/video/README.md) · [本地接手第一轮结果](VIDEO_ROUND1_ZH.md) · [Latest 停顿归因](VIDEO_LATEST_STALLS_ZH.md)
 
 当前成果在 `work` 分支。先拉取该分支，记录实际提交号。**下一步用两台 Linux 机器跑通单路视频，随后补齐跨机浏览器测量。** 没有硬件编解码也可以开工。Latest 仍是可选实验模式，保留 Replay 对照，暂不改默认策略。
 
-2026-12-30 本地接手第一轮已按本文 §3–§5 跑完：两机单路视频跑通并复现了 §5 的 smoke，脚本在 [multihost/](../network-lab/video/multihost/README.md)，数字与未做项见[结果页](VIDEO_ROUND1_ZH.md)。第 5 节的两个优先问题尚未排查。
+2026-12-30 本地接手第一轮已按本文 §3–§5 跑完：两机单路视频跑通并复现了 §5 的 smoke，脚本在 [multihost/](../network-lab/video/multihost/README.md)，数字与未做项见[结果页](VIDEO_ROUND1_ZH.md)。第 5 节的两个优先问题已在[停顿归因页](VIDEO_LATEST_STALLS_ZH.md)定位：停顿是缺失记录修复期间的解码空档，不是跳帧策略；修复方案待验证。
 
 ## 1. 给本地接手会话的任务
 

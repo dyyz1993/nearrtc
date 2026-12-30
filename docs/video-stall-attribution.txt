@@ -1,0 +1,151 @@
+Latest stall attribution over five seeds (103, 109, 110, 111, 112), 'moving' profile, produced by
+network-lab/video/multihost/analyze_gaps.py --min-gap 150. Full per-frame timelines live in the
+trial JSONs; this file keeps the per-run counts, the decoder-output gaps and the summary table.
+
+=== moving-500-r13-latest.json: seed 103 mode latest ===
+sent=597 rx=598 decoded=598 presented=560 changed=559 | encoder skips=2 never-received=0 never-decoded=0 decoded-but-not-presented=38 (stats.trimmed=37, dropped=1)
+events: nacks=6 replays=6 | encoder skips at source frames [118, 134]
+encode->decode ms: p50=163 p95=323 max=758 | picture age at display ms: p50=212 p95=364 max=797
+decoder-output gaps >= 150 ms: 9
+      1598->    1891  293 ms after frame 84 | rx in gap=1 burst after=5 | NACK repair for frame 86: detect 123 (gap->nack) + transit/reaction 122 (nack->replay tx) + repair transit/decode 47 (replay tx->decode)
+      2686->    2978  292 ms after frame 150 | rx in gap=4 burst after=10 | NACK repair for frame 148: detect 99 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 70 (replay tx->decode)
+      6073->    6240  167 ms after frame 354 | rx in gap=1 burst after=2 | NO NACK in window -> not a loss repair
+      6307->    6464  157 ms after frame 360 | rx in gap=1 burst after=2 | NACK repair for frame 356: detect -23 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 57 (replay tx->decode)
+     11425->   11582  158 ms after frame 674 | rx in gap=1 burst after=3 | NO NACK in window -> not a loss repair
+     12398->   12799  401 ms after frame 728 | rx in gap=4 burst after=4 | NACK repair for frame 726: detect 93 (gap->nack) + transit/reaction 124 (nack->replay tx) + repair transit/decode 184 (replay tx->decode)
+     12810->   13079  269 ms after frame 736 | rx in gap=3 burst after=11 | NACK repair for frame 734: detect -16 (gap->nack) + transit/reaction 124 (nack->replay tx) + repair transit/decode 161 (replay tx->decode)
+     14137->   14426  289 ms after frame 838 | rx in gap=4 burst after=10 | NACK repair for frame 836: detect 98 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 68 (replay tx->decode)
+     17760->   17919  160 ms after frame 1054 | rx in gap=1 burst after=3 | NO NACK in window -> not a loss repair
+  -> 6/9 decode gaps have a NACK in the window
+  -> 0/9 presentation gaps are purely catch-up trimming
+=== moving-500-r13-replay.json: seed 103 mode replay ===
+sent=598 rx=599 decoded=599 presented=599 changed=597 | encoder skips=1 never-received=0 never-decoded=0 decoded-but-not-presented=0 (stats.trimmed=0, dropped=1)
+events: nacks=4 replays=3 | encoder skips at source frames [4]
+encode->decode ms: p50=146 p95=307 max=479 | picture age at display ms: p50=201 p95=352 max=521
+decoder-output gaps >= 150 ms: 3
+      1594->    1919  325 ms after frame 84 | rx in gap=2 burst after=11 | NACK repair for frame 84: detect 55 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 147 (replay tx->decode)
+      2731->    2886  155 ms after frame 154 | rx in gap=3 burst after=6 | NO NACK in window -> not a loss repair
+      6092->    6433  341 ms after frame 354 | rx in gap=1 burst after=7 | NACK repair for frame 354: detect 57 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 161 (replay tx->decode)
+  -> 2/3 decode gaps have a NACK in the window
+  -> 0/3 presentation gaps are purely catch-up trimming
+=== moving-500-r19-latest.json: seed 109 mode latest ===
+sent=598 rx=599 decoded=599 presented=564 changed=563 | encoder skips=1 never-received=0 never-decoded=0 decoded-but-not-presented=35 (stats.trimmed=35, dropped=2)
+events: nacks=6 replays=6 | encoder skips at source frames [2]
+encode->decode ms: p50=161 p95=310 max=571 | picture age at display ms: p50=212 p95=362 max=613
+decoder-output gaps >= 150 ms: 10
+      1592->    1881  289 ms after frame 84 | rx in gap=1 burst after=5 | NACK repair for frame 84: detect 127 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 39 (replay tx->decode)
+      6073->    6235  162 ms after frame 354 | rx in gap=1 burst after=2 | NO NACK in window -> not a loss repair
+      6306->    6463  157 ms after frame 360 | rx in gap=5 burst after=9 | NACK repair for frame 356: detect -57 (gap->nack) + transit/reaction 122 (nack->replay tx) + repair transit/decode 92 (replay tx->decode)
+     11420->   11577  156 ms after frame 674 | rx in gap=1 burst after=3 | NO NACK in window -> not a loss repair
+     15632->   15800  168 ms after frame 928 | rx in gap=4 burst after=4 | NACK repair for frame 928: detect 108 (gap->nack) + transit/reaction nan (nack->replay tx) + repair transit/decode nan (replay tx->decode)
+     15809->   16084  275 ms after frame 936 | rx in gap=3 burst after=10 | NACK repair for frame 928: detect -69 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 221 (replay tx->decode)
+     17772->   17925  153 ms after frame 1054 | rx in gap=1 burst after=3 | NO NACK in window -> not a loss repair
+     18530->   18826  296 ms after frame 1092 | rx in gap=5 burst after=9 | NACK repair for frame 1092: detect 107 (gap->nack) + transit/reaction 122 (nack->replay tx) + repair transit/decode 67 (replay tx->decode)
+     19870->   20040  169 ms after frame 1182 | rx in gap=2 burst after=2 | NACK repair for frame 1182: detect 144 (gap->nack) + transit/reaction nan (nack->replay tx) + repair transit/decode nan (replay tx->decode)
+     20043->   20301  257 ms after frame 1186 | rx in gap=6 burst after=6 | NACK repair for frame 1182: detect -29 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 163 (replay tx->decode)
+  -> 7/10 decode gaps have a NACK in the window
+  -> 0/9 presentation gaps are purely catch-up trimming
+=== moving-500-r19-replay.json: seed 109 mode replay ===
+sent=597 rx=598 decoded=598 presented=598 changed=596 | encoder skips=2 never-received=0 never-decoded=0 decoded-but-not-presented=0 (stats.trimmed=0, dropped=2)
+events: nacks=7 replays=6 | encoder skips at source frames [2, 6]
+encode->decode ms: p50=148 p95=380 max=470 | picture age at display ms: p50=204 p95=437 max=522
+decoder-output gaps >= 150 ms: 3
+      1599->    1931  332 ms after frame 84 | rx in gap=3 burst after=8 | NACK repair for frame 82: detect 46 (gap->nack) + transit/reaction 125 (nack->replay tx) + repair transit/decode 160 (replay tx->decode)
+      6092->    6417  325 ms after frame 354 | rx in gap=1 burst after=5 | NACK repair for frame 352: detect 53 (gap->nack) + transit/reaction 124 (nack->replay tx) + repair transit/decode 149 (replay tx->decode)
+     17733->   17942  209 ms after frame 1054 | rx in gap=1 burst after=1 | NO NACK in window -> not a loss repair
+  -> 2/3 decode gaps have a NACK in the window
+  -> 0/3 presentation gaps are purely catch-up trimming
+=== moving-500-r20-latest.json: seed 110 mode latest ===
+sent=598 rx=599 decoded=599 presented=539 changed=538 | encoder skips=1 never-received=0 never-decoded=0 decoded-but-not-presented=60 (stats.trimmed=60, dropped=1)
+events: nacks=11 replays=11 | encoder skips at source frames [4]
+encode->decode ms: p50=161 p95=300 max=504 | picture age at display ms: p50=203 p95=352 max=555
+decoder-output gaps >= 150 ms: 13
+      1127->    1415  288 ms after frame 56 | rx in gap=3 burst after=11 | NACK repair for frame 56: detect 57 (gap->nack) + transit/reaction 122 (nack->replay tx) + repair transit/decode 108 (replay tx->decode)
+      1590->    1857  266 ms after frame 84 | rx in gap=1 burst after=2 | NACK repair for frame 84: detect 125 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 18 (replay tx->decode)
+      3278->    3434  156 ms after frame 186 | rx in gap=4 burst after=6 | NACK repair for frame 186: detect 82 (gap->nack) + transit/reaction nan (nack->replay tx) + repair transit/decode nan (replay tx->decode)
+      4767->    5061  294 ms after frame 276 | rx in gap=5 burst after=9 | NACK repair for frame 276: detect 115 (gap->nack) + transit/reaction 122 (nack->replay tx) + repair transit/decode 56 (replay tx->decode)
+      6069->    6234  165 ms after frame 354 | rx in gap=1 burst after=2 | NO NACK in window -> not a loss repair
+      6306->    6461  155 ms after frame 360 | rx in gap=6 burst after=9 | NACK repair for frame 356: detect -60 (gap->nack) + transit/reaction 122 (nack->replay tx) + repair transit/decode 94 (replay tx->decode)
+      8144->    8428  284 ms after frame 478 | rx in gap=6 burst after=10 | NACK repair for frame 478: detect 77 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 85 (replay tx->decode)
+      9899->   10201  302 ms after frame 584 | rx in gap=5 burst after=10 | NACK repair for frame 584: detect 119 (gap->nack) + transit/reaction 122 (nack->replay tx) + repair transit/decode 61 (replay tx->decode)
+     11427->   11589  162 ms after frame 674 | rx in gap=1 burst after=3 | NO NACK in window -> not a loss repair
+     11902->   12175  273 ms after frame 698 | rx in gap=5 burst after=11 | NACK repair for frame 698: detect 104 (gap->nack) + transit/reaction 122 (nack->replay tx) + repair transit/decode 47 (replay tx->decode)
+     15328->   15496  168 ms after frame 910 | rx in gap=4 burst after=6 | NACK repair for frame 910: detect 97 (gap->nack) + transit/reaction nan (nack->replay tx) + repair transit/decode nan (replay tx->decode)
+     17760->   17918  157 ms after frame 1054 | rx in gap=1 burst after=3 | NO NACK in window -> not a loss repair
+     18238->   18536  298 ms after frame 1076 | rx in gap=5 burst after=9 | NACK repair for frame 1076: detect 118 (gap->nack) + transit/reaction 125 (nack->replay tx) + repair transit/decode 55 (replay tx->decode)
+  -> 10/13 decode gaps have a NACK in the window
+  -> 0/13 presentation gaps are purely catch-up trimming
+=== moving-500-r20-replay.json: seed 110 mode replay ===
+sent=599 rx=600 decoded=600 presented=600 changed=598 | encoder skips=0 never-received=0 never-decoded=0 decoded-but-not-presented=0 (stats.trimmed=0, dropped=2)
+events: nacks=12 replays=11 | encoder skips at source frames []
+encode->decode ms: p50=147 p95=310 max=632 | picture age at display ms: p50=200 p95=418 max=666
+decoder-output gaps >= 150 ms: 4
+      1571->    1884  312 ms after frame 84 | rx in gap=2 burst after=8 | NACK repair for frame 86: detect 54 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 135 (replay tx->decode)
+      6088->    6433  344 ms after frame 354 | rx in gap=1 burst after=6 | NACK repair for frame 356: detect 57 (gap->nack) + transit/reaction 122 (nack->replay tx) + repair transit/decode 165 (replay tx->decode)
+     11594->   12014  420 ms after frame 680 | rx in gap=4 burst after=13 | NACK repair for frame 682: detect 59 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 237 (replay tx->decode)
+     19399->   19720  322 ms after frame 1154 | rx in gap=6 burst after=9 | NACK repair for frame 1156: detect 51 (gap->nack) + transit/reaction 122 (nack->replay tx) + repair transit/decode 148 (replay tx->decode)
+  -> 4/4 decode gaps have a NACK in the window
+  -> 0/4 presentation gaps are purely catch-up trimming
+=== moving-500-r21-latest.json: seed 111 mode latest ===
+sent=598 rx=599 decoded=599 presented=577 changed=576 | encoder skips=1 never-received=0 never-decoded=0 decoded-but-not-presented=22 (stats.trimmed=22, dropped=1)
+events: nacks=6 replays=6 | encoder skips at source frames [2]
+encode->decode ms: p50=161 p95=314 max=434 | picture age at display ms: p50=203 p95=354 max=487
+decoder-output gaps >= 150 ms: 8
+      1610->    1860  250 ms after frame 84 | rx in gap=1 burst after=1 | NACK repair for frame 84: detect 106 (gap->nack) + transit/reaction 122 (nack->replay tx) + repair transit/decode 22 (replay tx->decode)
+      2745->    2896  151 ms after frame 154 | rx in gap=4 burst after=6 | NACK repair for frame 154: detect 77 (gap->nack) + transit/reaction nan (nack->replay tx) + repair transit/decode nan (replay tx->decode)
+      4344->    4497  152 ms after frame 250 | rx in gap=1 burst after=5 | NACK repair for frame 250: detect 82 (gap->nack) + transit/reaction nan (nack->replay tx) + repair transit/decode nan (replay tx->decode)
+      6070->    6236  166 ms after frame 354 | rx in gap=1 burst after=2 | NO NACK in window -> not a loss repair
+      6307->    6465  157 ms after frame 360 | rx in gap=5 burst after=9 | NACK repair for frame 356: detect -62 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 96 (replay tx->decode)
+     10927->   11099  172 ms after frame 646 | rx in gap=4 burst after=6 | NACK repair for frame 646: detect 119 (gap->nack) + transit/reaction nan (nack->replay tx) + repair transit/decode nan (replay tx->decode)
+     17300->   17592  293 ms after frame 1028 | rx in gap=6 burst after=9 | NACK repair for frame 1028: detect 112 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 58 (replay tx->decode)
+     17778->   17937  159 ms after frame 1054 | rx in gap=1 burst after=3 | NO NACK in window -> not a loss repair
+  -> 6/8 decode gaps have a NACK in the window
+  -> 0/9 presentation gaps are purely catch-up trimming
+=== moving-500-r21-replay.json: seed 111 mode replay ===
+sent=598 rx=599 decoded=599 presented=599 changed=598 | encoder skips=1 never-received=0 never-decoded=0 decoded-but-not-presented=0 (stats.trimmed=0, dropped=1)
+events: nacks=7 replays=6 | encoder skips at source frames [4]
+encode->decode ms: p50=148 p95=304 max=480 | picture age at display ms: p50=197 p95=364 max=530
+decoder-output gaps >= 150 ms: 3
+      1580->    1909  329 ms after frame 84 | rx in gap=2 burst after=10 | NACK repair for frame 84: detect 53 (gap->nack) + transit/reaction 122 (nack->replay tx) + repair transit/decode 154 (replay tx->decode)
+      4666->    5007  341 ms after frame 270 | rx in gap=5 burst after=12 | NACK repair for frame 270: detect 60 (gap->nack) + transit/reaction 122 (nack->replay tx) + repair transit/decode 159 (replay tx->decode)
+      6092->    6435  343 ms after frame 354 | rx in gap=1 burst after=4 | NACK repair for frame 354: detect 53 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 167 (replay tx->decode)
+  -> 3/3 decode gaps have a NACK in the window
+  -> 0/3 presentation gaps are purely catch-up trimming
+=== moving-500-r22-latest.json: seed 112 mode latest ===
+sent=599 rx=600 decoded=600 presented=559 changed=557 | encoder skips=0 never-received=0 never-decoded=0 decoded-but-not-presented=41 (stats.trimmed=41, dropped=1)
+events: nacks=8 replays=8 | encoder skips at source frames []
+encode->decode ms: p50=163 p95=298 max=542 | picture age at display ms: p50=213 p95=346 max=580
+decoder-output gaps >= 150 ms: 10
+      1578->    1862  284 ms after frame 84 | rx in gap=1 burst after=6 | NACK repair for frame 86: detect 144 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 18 (replay tx->decode)
+      6074->    6240  166 ms after frame 354 | rx in gap=1 burst after=2 | NO NACK in window -> not a loss repair
+      6315->    6465  150 ms after frame 360 | rx in gap=4 burst after=8 | NACK repair for frame 358: detect -64 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 91 (replay tx->decode)
+      6490->    6729  239 ms after frame 376 | rx in gap=5 burst after=9 | NACK repair for frame 378: detect 107 (gap->nack) + transit/reaction 124 (nack->replay tx) + repair transit/decode 8 (replay tx->decode)
+     10701->   11005  304 ms after frame 632 | rx in gap=5 burst after=10 | NACK repair for frame 634: detect 114 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 67 (replay tx->decode)
+     11444->   11601  157 ms after frame 674 | rx in gap=1 burst after=3 | NO NACK in window -> not a loss repair
+     11927->   12189  262 ms after frame 698 | rx in gap=4 burst after=11 | NACK repair for frame 700: detect 85 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 55 (replay tx->decode)
+     13993->   14162  169 ms after frame 830 | rx in gap=5 burst after=6 | NACK repair for frame 832: detect 96 (gap->nack) + transit/reaction nan (nack->replay tx) + repair transit/decode nan (replay tx->decode)
+     17764->   17916  153 ms after frame 1054 | rx in gap=1 burst after=2 | NO NACK in window -> not a loss repair
+     18481->   18761  280 ms after frame 1090 | rx in gap=4 burst after=9 | NACK repair for frame 1092: detect 123 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 34 (replay tx->decode)
+  -> 7/10 decode gaps have a NACK in the window
+  -> 0/9 presentation gaps are purely catch-up trimming
+=== moving-500-r22-replay.json: seed 112 mode replay ===
+sent=599 rx=600 decoded=600 presented=600 changed=598 | encoder skips=0 never-received=0 never-decoded=0 decoded-but-not-presented=0 (stats.trimmed=0, dropped=1)
+events: nacks=7 replays=6 | encoder skips at source frames []
+encode->decode ms: p50=148 p95=303 max=525 | picture age at display ms: p50=195 p95=361 max=578
+decoder-output gaps >= 150 ms: 3
+      1632->    1980  347 ms after frame 84 | rx in gap=2 burst after=13 | NACK repair for frame 86: detect 92 (gap->nack) + transit/reaction 122 (nack->replay tx) + repair transit/decode 133 (replay tx->decode)
+      6121->    6451  330 ms after frame 356 | rx in gap=1 burst after=10 | NACK repair for frame 358: detect 46 (gap->nack) + transit/reaction 122 (nack->replay tx) + repair transit/decode 161 (replay tx->decode)
+     10699->   10928  229 ms after frame 632 | rx in gap=4 burst after=7 | NACK repair for frame 622: detect -152 (gap->nack) + transit/reaction 123 (nack->replay tx) + repair transit/decode 258 (replay tx->decode)
+  -> 3/3 decode gaps have a NACK in the window
+  -> 0/3 presentation gaps are purely catch-up trimming
+=== summary ===
+  103  latest      6         9              6          9            0       38         2
+  103  replay      4         3              2          3            0        0         1
+  109  latest      6        10              7          9            0       35         1
+  109  replay      7         3              2          3            0        0         2
+  110  latest     11        13             10         13            0       60         1
+  110  replay     12         4              4          4            0        0         0
+  111  latest      6         8              6          9            0       22         1
+  111  replay      7         3              3          3            0        0         1
+  112  latest      8        10              7          9            0       41         0
+  112  replay      7         3              3          3            0        0         0
