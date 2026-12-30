@@ -118,12 +118,21 @@ async def run(opts, tmp):
     name = f"{opts.network}-{opts.rate}-r{opts.round}-{opts.mode}"
     if shape:
         name += "-" + shape.tag()
+    if opts.fast_cap is not None:
+        name += f"-fc{opts.fast_cap}"
     target = opts.out / f"{name}.json"
     if target.exists():
         raise FileExistsError(target)
     library = build_encoder(opts.tailremote, tmp) if kind == "tail" else None
     desktop = PauseTrial(
-        opts.source, target, opts.rate, opts.mode, library, opts.network, tail_kbps=opts.tail_kbps
+        opts.source,
+        target,
+        opts.rate,
+        opts.mode,
+        library,
+        opts.network,
+        tail_kbps=opts.tail_kbps,
+        fast_cap_kbps=opts.fast_cap,
     )
     desktop.open()
     host, port = address(opts.local)
@@ -351,6 +360,11 @@ def main():
     p.add_argument("--rate", type=int, default=500)
     p.add_argument("--round", type=int, default=1, help="settle_bench round number; the seed is 90 + round")
     p.add_argument("--tail-kbps", type=int)
+    p.add_argument(
+        "--fast-cap",
+        type=int,
+        help="ceiling on the recovered (fast) rate in kbps, 245..4500; latest/replay only",
+    )
     p.add_argument("--native", type=Path, help="prebuilt TailRemote lab.so")
     p.add_argument("--iface", help="interface toward the viewer for wire counters")
     p.add_argument("--directory-port", type=int, default=45780)
@@ -361,6 +375,8 @@ def main():
     opts = p.parse_args()
     if opts.tail_kbps is not None and (opts.mode != "tail" or not 100 <= opts.tail_kbps <= opts.rate):
         p.error("--tail-kbps applies to --mode tail only")
+    if opts.fast_cap is not None and (opts.mode == "tail" or not 245 <= opts.fast_cap <= 4500):
+        p.error("--fast-cap applies to --mode latest/replay only, 245..4500 kbps")
     if opts.shape:
         try:
             Shape.parse(opts.shape)

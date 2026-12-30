@@ -53,6 +53,10 @@ distinguish". `wire` comes from the sender's interface counters; `injected`,
 applies (`--network moving` runs 20 s of motion); only its outage windows are not
 emulated. See the [P1 design](../../../docs/plans/2026-12-30-p1-two-host-timeline-design.md).
 
+`FAST_CAP=1000` (env for `bench.sh sender latest|replay`) caps the controller's
+recovered (fast) rate at 1000 kbps instead of 4500 and paces at 4/3 of the cap; the
+trial file gets a `-fc<kbps>` suffix and `desktop.fast_cap_kbps` records the value.
+
 `SHAPE="delay=155,loss=1,rate=500"` (env for `bench.sh sender <mode>`) shapes the
 path without netem — the fleet's Linux containers have neither `sch_netem` nor
 `sch_tbf`. `delay` is milliseconds one way on both directions, `loss` percent per
