@@ -41,6 +41,24 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(self.step(10, 800, 2100), 265)
         self.assertFalse(self.ctl.fast)
 
+    def test_fast_cap_bounds_recovered_rate_and_pacing(self):
+        for bad in (244, 0, 4501):
+            with self.assertRaises(ValueError, msg=bad):
+                Refinement(clock=lambda: self.now, fast_cap_kbps=bad)
+        # The default leaves the recovered rate at 45% of the sample, 4500 at most.
+        self.assertEqual(self.ctl.fast_cap_kbps, 4500)
+        self.ctl = Refinement(clock=lambda: self.now, fast_cap_kbps=1000)
+        self.assertEqual(self.step(50, 2000, 3100), 265)
+        self.assertEqual(self.step(100, 4000, 3100), 1000)
+        self.assertEqual(self.encoder.codec.bit_rate, 1000000)
+        self.assertEqual(self.step(150, 6000, 12000), 1000)
+        # Pacing follows the cap at 4/3 like the default (4500 -> 6000):
+        # 16 kB at 1333 kbit/s is 136 ms, at the default 6000 it would be 30 ms.
+        self.ctl.sent = 1
+        self.ctl.charge(16000)
+        self.assertGreater(self.ctl.finish - self.now, 0.13)
+        self.assertLess(self.ctl.finish - self.now, 0.15)
+
     def test_feedback_is_required_and_motion_preempts_refinement(self):
         self.assertTrue(self.ctl.idle(self.encoder, 1, False))
         self.ctl.charge(4000)

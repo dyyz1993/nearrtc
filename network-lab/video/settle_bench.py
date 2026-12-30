@@ -50,7 +50,9 @@ def source(tick):
 
 
 class PauseTrial(DesktopTrial):
-    def __init__(self, path, target, rate, mode, library, network, tail_kbps=None):
+    def __init__(
+        self, path, target, rate, mode, library, network, tail_kbps=None, fast_cap_kbps=None
+    ):
         variant = mode
         if mode in ("budget", "replay", "latest"):
             mode = "quick"
@@ -87,12 +89,15 @@ class PauseTrial(DesktopTrial):
                     replay=variant in ("replay", "latest"),
                     latest=variant == "latest",
                     refill_kbps=36 if variant == "budget" else 135,
+                    **({"fast_cap_kbps": fast_cap_kbps} if fast_cap_kbps is not None else {}),
                     trace=self.info.setdefault("transitions", []),
                 )
                 if mode in ("auto", "quick")
                 else None,
             )
             self.info["block"] = self.encoder.block
+            if fast_cap_kbps is not None:
+                self.info["fast_cap_kbps"] = fast_cap_kbps
         self.info.update(
             variant=variant, windows=self.windows, keys=[], refinements=[], requests=[]
         )

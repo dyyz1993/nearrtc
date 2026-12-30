@@ -53,6 +53,10 @@ distinguish". `wire` comes from the sender's interface counters; `injected`,
 applies (`--network moving` runs 20 s of motion); only its outage windows are not
 emulated. See the [P1 design](../../../docs/plans/2026-12-30-p1-two-host-timeline-design.md).
 
+`FAST_CAP=1000` (env for `bench.sh sender latest|replay`) caps the controller's
+recovered (fast) rate at 1000 kbps instead of 4500 and paces at 4/3 of the cap; the
+trial file gets a `-fc<kbps>` suffix and `desktop.fast_cap_kbps` records the value.
+
 `SHAPE="delay=155,loss=1,rate=500"` (env for `bench.sh sender <mode>`) shapes the
 path without netem — the fleet's Linux containers have neither `sch_netem` nor
 `sch_tbf`. `delay` is milliseconds one way on both directions, `loss` percent per
@@ -112,3 +116,20 @@ page NV12, the probe wants I420); there is no `setsid`, so it exits by itself af
 reply lost on a slow path costs nothing:
 
     python3 -B multihost/merge_bench.py raw/<name>.sender.json raw/<name>.viewer.json <name>.json
+
+### Reading the results
+
+Four scripts turn a trials directory into the tables the results pages use
+(run from `network-lab/video`, all stdlib except `text_ssim.py`):
+
+    python3 -B multihost/analyze_metrics.py 'bench/trials/*.json' > metrics.jsonl   # one line per trial
+    python3 -B multihost/table.py metrics-*.jsonl > table.md                          # three-arm table, mean (range) per cell
+    python3 -B multihost/analyze_switch.py "$WORK_DIR" > p3.jsonl                     # path-change events vs. their presentation gap
+    python3 -B multihost/text_ssim.py --source lab/focus/desk.i420 bench/trials > ssim.jsonl   # slot captures, needs av/cv2/numpy
+
+`analyze_metrics.py` takes shell-expanded trial files (not a bare directory);
+`table.py` aggregates every trial sharing a shape string and an arm, so pass
+several rounds' metrics to raise `n`; trials with a fast cap (`-fc<kbps>`) or a
+stretched duration (`-s<seconds>`) get their own rows. `text_ssim.py` scores
+only native 1080p captures, which every arm produces through the page's
+`desktopPNGs()`.

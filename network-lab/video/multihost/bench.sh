@@ -17,9 +17,10 @@
 # Env (all optional). Defaults run both roles on one machine:
 #   B_IP A_IP A_LOCAL CONTROL_PORT DIRECTORY_PORT
 #   REPO VENV WORK_DIR PAIR_KEY_FILE SOURCE TAIL OUT
-#   NETWORK RATE ROUND TAIL_KBPS IFACE
+#   NETWORK RATE ROUND TAIL_KBPS IFACE FAST_CAP
 #   SHAPE  path shaping for the near arms, e.g. "delay=155,loss=1,rate=500" (one-way
 #          delay ms, loss %, rate cap kbps); the viewer adopts what the sender asks
+#   FAST_CAP  ceiling on the recovered (fast) rate in kbps, 245..4500 (latest/replay)
 set -u
 : "${B_IP:=127.0.0.1}"
 : "${A_IP:=127.0.0.1}"
@@ -94,6 +95,7 @@ case "${1:-}" in
     shift 2
     extra=()
     [ -n "${TAIL_KBPS:-}" ] && extra+=(--tail-kbps "$TAIL_KBPS")
+    [ -n "${FAST_CAP:-}" ] && extra+=(--fast-cap "$FAST_CAP")
     [ -n "${IFACE:-}" ] && extra+=(--iface "$IFACE")
     [ -n "${SHAPE:-}" ] && extra+=(--shape "$SHAPE")
     exec python -B "$LAB/bench_sender.py" --control "$B_IP:$CONTROL_PORT" --local "$A_LOCAL" \
