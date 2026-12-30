@@ -64,6 +64,30 @@ class Channel:
         return reply
 
     async def run(self):
+        # Handlers run as tasks so a handler may itself issue a request on
+        # this channel (the viewer's hello waits for a TailRemote offer that
+        # travels back over the same connection) without deadlocking on the
+        # reader loop.
+        tasks = set()
+
+        async def serve(msg, handler, mid):
+            try:
+                if not handler:
+                    raise LookupError(f"no handler for {msg['op']}")
+                result = handler(msg)
+                if inspect.isawaitable(result):
+                    result = await result
+            except Exception as exc:  # reported to the requester, not raised
+                print(f"{msg['op']} failed: {exc!r}", file=sys.stderr, flush=True)
+                result = {"error": repr(exc)}
+            if mid is not None:
+                await self.send(id=mid, **result)
+
+        def spawn(coroutine):
+            task = asyncio.create_task(coroutine)
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
         try:
             while line := await self.reader.readline():
                 msg = json.loads(line)
@@ -76,22 +100,13 @@ class Channel:
                     if future and not future.done():
                         future.set_result(msg)
                     continue
-                handler = self.handlers.get(msg["op"])
-                try:
-                    if not handler:
-                        raise LookupError(f"no handler for {msg['op']}")
-                    result = handler(msg)
-                    if inspect.isawaitable(result):
-                        result = await result
-                except Exception as exc:  # reported to the requester, not raised
-                    print(f"{msg['op']} failed: {exc!r}", file=sys.stderr, flush=True)
-                    result = {"error": repr(exc)}
-                if mid is not None:
-                    await self.send(id=mid, **result)
+                spawn(serve(msg, self.handlers.get(msg["op"]), mid))
         except (asyncio.IncompleteReadError, ConnectionError, json.JSONDecodeError):
             pass
         finally:
             self.closed.set()
+            for task in tasks:
+                task.cancel()
             for future in self.pending.values():
                 if not future.done():
                     future.set_exception(ConnectionError("control channel closed"))

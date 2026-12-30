@@ -43,6 +43,32 @@ class ChannelTests(unittest.IsolatedAsyncioTestCase):
             await client.request("double", value=1)
         server.close()
 
+    async def test_handler_may_request_on_the_same_channel(self):
+        """The viewer's hello waits for an offer that comes back over this connection."""
+        server_side = {}
+
+        async def serve(reader, writer):
+            channel = await Channel(reader, writer).start()
+
+            async def outer(msg):
+                reply = await channel.request("ask-back", timeout=2)
+                return {"value": reply["value"] + 1}
+
+            channel.on("outer", outer)
+            server_side["c"] = channel
+            await channel.closed.wait()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        reader, writer = await asyncio.open_connection("127.0.0.1", server.sockets[0].getsockname()[1])
+        client = await Channel(reader, writer).start()
+        client.on("ask-back", lambda msg: {"value": 41})
+        try:
+            reply = await client.request("outer", timeout=5)
+            self.assertEqual(reply["value"], 42)
+        finally:
+            writer.close()
+            server.close()
+
 
 if __name__ == "__main__":
     unittest.main()
