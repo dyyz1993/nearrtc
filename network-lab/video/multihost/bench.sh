@@ -53,11 +53,17 @@ export OPENBLAS_NUM_THREADS=${OPENBLAS_NUM_THREADS:-1}
 
 alive() { [ -f "$R/$1.pid" ] && kill -0 "$(cat "$R/$1.pid")" 2>/dev/null && echo "up(pid $(cat "$R/$1.pid"))" || echo down; }
 
+# Linux gets a session leader per role so stop can take the whole group;
+# macOS has no setsid, so the viewer there exits by itself after --trials.
 start() { # name, command...
   local name=$1; shift
-  nohup setsid "$@" >"$R/$name.out" 2>"$R/$name.err" </dev/null &
+  if command -v setsid >/dev/null; then
+    nohup setsid "$@" >"$R/$name.out" 2>"$R/$name.err" </dev/null &
+  else
+    nohup "$@" >"$R/$name.out" 2>"$R/$name.err" </dev/null &
+  fi
   echo $! >"$R/$name.pid"
-  echo "$name started pid=$! at $(date -u +%FT%T.%NZ)"
+  echo "$name started pid=$! at $(date -u +%FT%TZ)"
 }
 
 stop() { # name
@@ -68,7 +74,7 @@ stop() { # name
     sleep 1
     kill -KILL -- "-$pid" 2>/dev/null
     rm -f "$R/$name.pid"
-    echo "$name stopped pid=$pid at $(date -u +%FT%T.%NZ)"
+    echo "$name stopped pid=$pid at $(date -u +%FT%TZ)"
   else
     echo "$name: no pidfile"
   fi
@@ -91,7 +97,7 @@ case "${1:-}" in
       --source "$SOURCE" --tailremote "$TAIL" --out "$OUT" --mode "$mode" --network "$NETWORK" \
       --rate "$RATE" --round "$ROUND" --directory-port "$DIRECTORY_PORT" ${extra[@]+"${extra[@]}"} "$@" ;;
   status)
-    echo "now $(date -u +%FT%T.%NZ)"
+    echo "now $(date -u +%FT%TZ)"
     printf '%-8s %s\n' viewer "$(alive viewer)"
     for n in viewer; do
       [ -f "$R/$n.err" ] || continue
@@ -103,7 +109,7 @@ case "${1:-}" in
     ;;
   stop-all)
     for n in viewer; do [ -f "$R/$n.pid" ] && stop "$n"; done
-    echo "all-stopped at $(date -u +%FT%T.%NZ)" ;;
+    echo "all-stopped at $(date -u +%FT%TZ)" ;;
   *) usage >&2; exit 2 ;;
 esac
 exit 0
