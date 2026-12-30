@@ -177,7 +177,7 @@ async def run(opts, tmp):
         source_hash = hashlib.sha256()
         last_idr = -60
         sent_bytes = 0
-        for index, _, _ in desktop.schedule():
+        for index in desktop.schedule():
             due = desktop.due(index)
             await asyncio.sleep(max(0, due - elapsed()))
             if host_process and await host_process.refresh_requested():
