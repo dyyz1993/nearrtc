@@ -41,6 +41,7 @@ from bench_channel import LIMIT, Channel, ChannelError, mono, on_probe, trace_st
 from mobility import HERE, configure_turn, shutdown  # noqa: E402
 from resumption import ENTRY, Directory, Endpoint  # noqa: E402
 from settle_bench import PauseTrial  # noqa: E402
+from shaper import Pacer, Shape  # noqa: E402
 
 LOCAL = "127.0.0.1"
 
@@ -133,13 +134,22 @@ class Forwarder(Directory):
 
 
 class Relay:
-    """The viewer's TURN/TCP last hop: rx worker -> forwarder -> TURN client -> host."""
+    """The viewer's TURN/TCP last hop: rx worker -> forwarder -> TURN client -> host.
 
-    def __init__(self, turn, credential, peer, rx):
+    With a shape, datagrams wait in a pacer in front of the TURN client, so
+    the viewer -> host direction sees the same delay, loss and rate as the
+    host -> viewer direction sees on the sender."""
+
+    def __init__(self, turn, credential, peer, rx, shape=None):
         self.turn, self.credential, self.peer, self.rx = turn, credential, peer, rx
         self.client = self.out = None
         self.address = None  # where the turnserver relays from; advertised to the host
         self.counts = [0, 0]  # datagrams rx -> TURN client, TURN client -> rx
+        self.pacer = Pacer(shape, self.to_turn) if shape else None
+
+    def to_turn(self, data):
+        if self.client:
+            self.client.sendto(data, self.peer)
 
     async def allocate(self):
         self.client, _ = await create_turn_endpoint(
@@ -159,14 +169,22 @@ class Relay:
     def from_viewer(self, data, addr):
         if addr == self.rx and self.client:
             self.counts[0] += 1
-            self.client.sendto(data, self.peer)
+            if self.pacer:
+                self.pacer.push(data)
+            else:
+                self.to_turn(data)
 
     def from_turn(self, data, addr):
         if addr == self.peer and self.out and not self.out.is_closing():
             self.counts[1] += 1
             self.out.sendto(data, self.rx)
 
+    def shaper_stats(self):
+        return self.pacer.stats() if self.pacer else None
+
     def close(self):
+        if self.pacer:
+            self.pacer.close()
         if self.client:
             self.client.close()
 
@@ -192,7 +210,18 @@ class Trial:
     async def open(self, channel):
         self.channel = channel
         stack = self.stack
-        self.trace("hello: turn")
+        # The sender names the shape; a viewer started with --shape only serves
+        # senders that ask for exactly that one.
+        wanted = self.hello.get("shape")
+        if wanted:
+            if self.kind != "near":
+                raise ValueError("shape applies to the near arms only")
+            if self.opts.shape and str(Shape.parse(self.opts.shape)) != wanted:
+                raise ValueError(f"viewer is shaped {self.opts.shape}, sender asked {wanted}")
+            self.shape = Shape.parse(wanted, seed=self.hello.get("seed", 0))
+        else:
+            self.shape = None
+        self.trace(f"hello: turn (shape {self.shape or 'none'})")
         log = open(self.out / "raw" / f"{self.name}.turn.log", "wb")
         stack.callback(log.close)
         turn, credential = await turn_server(stack, self.opts.bind, self.opts.peer, log)
@@ -213,7 +242,7 @@ class Trial:
             # loopback; macOS refuses sends from a loopback socket to the
             # machine's own Tailscale address.
             rx = (LOCAL, free_port(LOCAL))
-            self.relay = Relay(turn, credential, address(self.hello["sender"]), rx)
+            self.relay = Relay(turn, credential, address(self.hello["sender"]), rx, self.shape)
             await self.relay.allocate()
             self.directory.forwarder = await self.relay.bind(stack)
             self.rx = Endpoint(
@@ -335,6 +364,10 @@ class Trial:
             "captures": captures,
             "relay": "%s:%d" % self.relay.address if self.relay else None,
             "relay_counts": self.relay.counts if self.relay else None,
+            "shaper": {
+                "shape": str(self.shape) if self.shape else None,
+                "viewer_to_host": self.relay.shaper_stats() if self.relay else None,
+            },
         }
 
     async def close(self):
@@ -426,6 +459,10 @@ def main():
     p.add_argument("--directory-port", type=int, default=45780)
     p.add_argument("--control-port", type=int, default=45790)
     p.add_argument("--trials", type=int, default=0, help="exit after this many trials (0: serve until killed)")
+    p.add_argument(
+        "--shape",
+        help="only serve senders asking for this shape (default: adopt whatever the sender asks)",
+    )
     opts = p.parse_args()
     asyncio.run(serve(opts))
 

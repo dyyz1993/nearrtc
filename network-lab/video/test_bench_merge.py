@@ -113,6 +113,21 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(result["desktop"]["captures"], {"72": 72})
         self.assertIsNone(result["lost"])
         self.assertIsNone(result["transport"])
+        self.assertIsNone(result["shaper"])
+
+    def test_shaped_halves_report_both_directions_and_the_drops(self):
+        sender, viewer = self.fixture()
+        counts = lambda lost, overflow: {"in": 100, "out": 90, "lost": lost, "overflow": overflow, "bits": 1}
+        sender["shaper"] = {"shape": "delay=155,loss=1,queue=400,rate=500", "host_to_viewer": counts(7, 3)}
+        viewer["shaper"] = {"shape": "delay=155,loss=1,queue=400,rate=500", "viewer_to_host": counts(1, 0)}
+        result = merge(sender, viewer)
+        self.assertEqual(result["shaper"]["host_to_viewer"]["lost"], 7)
+        self.assertEqual(result["shaper"]["viewer_to_host"]["overflow"], 0)
+        self.assertEqual(result["lost"], 11)
+        self.assertEqual(result["overflow"], 3)
+        sender["shaper"] = {"shape": None, "host_to_viewer": None}
+        viewer["shaper"] = {"shape": None, "viewer_to_host": None}
+        self.assertIsNone(merge(sender, viewer)["shaper"])
 
 
 if __name__ == "__main__":
