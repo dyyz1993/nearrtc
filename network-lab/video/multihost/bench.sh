@@ -35,7 +35,7 @@ set -u
 : "${RATE:=500}"
 : "${ROUND:=1}"
 R="$WORK_DIR/bench"
-mkdir -p "$R" "$OUT"
+mkdir -p "$R" "$OUT" "$OUT/raw"
 G=/usr/bin/grep
 LAB="$REPO/network-lab/video/multihost"
 usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }

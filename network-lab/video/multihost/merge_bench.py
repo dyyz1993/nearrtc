@@ -145,6 +145,8 @@ if __name__ == "__main__":
     result = merge(
         json.loads(opts.sender.read_text()), json.loads(opts.viewer.read_text())
     )
-    target = opts.output or opts.sender.with_suffix("")
+    merged = opts.sender.name.replace(".sender.json", ".json")
+    folder = opts.sender.parent.parent if opts.sender.parent.name == "raw" else opts.sender.parent
+    target = opts.output or folder / merged
     target.write_text(json.dumps(result))
     print(target.name, json.dumps(result["clock"]), f"wire={result['wire']}")

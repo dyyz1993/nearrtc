@@ -243,8 +243,11 @@ async def run(opts, tmp):
             "probes": probes,
             "iface": iface.data,
         }
-    (opts.out / f"{name}.viewer.json").write_text(json.dumps(viewer))
-    (opts.out / f"{name}.sender.json").write_text(json.dumps(sender))
+    # Raw halves go to a subfolder so the trial globs only see merged files.
+    raw = opts.out / "raw"
+    raw.mkdir(exist_ok=True)
+    (raw / f"{name}.viewer.json").write_text(json.dumps(viewer))
+    (raw / f"{name}.sender.json").write_text(json.dumps(sender))
     result = merge(sender, viewer)
     target.write_text(json.dumps(result))
     if invalid:

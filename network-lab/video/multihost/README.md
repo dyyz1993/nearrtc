@@ -19,7 +19,7 @@ nohup setsid bash selfcheck.sh > "$WORK_DIR/run.out" 2>&1 < /dev/null &
 | `smoke.sh` | §5 | one Linux machine | apt deps, Playwright Chromium + `chromium` shim, pinned upstream clones, 4K source, `settle_bench.py` run, OCR score, offline report |
 | `analyze_gaps.py` | — | any machine with the trial JSONs | attributes every presentation gap in `settle_bench.py` output to encoder, transport, decoder or catch-up trimming, with `nack`/`replay` timing; `--frames LO HI` dumps the per-frame pipeline timestamps |
 | `bench.sh` | P1 | A and B | `viewer-start`/`viewer-stop` on B (directory, TURN, rx worker, Chromium via `bench_viewer.py`), `sender <mode>` on A (`bench_sender.py`: one trial, clock probes, merge); defaults run both roles on one machine |
-| `merge_bench.py` | P1 | any machine with both halves | fits the viewer/sender clock offset from the control-channel probes and maps `*.sender.json` + `*.viewer.json` onto the single-host trial schema with a `clock` section |
+| `merge_bench.py` | P1 | any machine with both halves | fits the viewer/sender clock offset from the control-channel probes and maps the raw `raw/*.sender.json` + `raw/*.viewer.json` halves onto the single-host trial schema with a `clock` section |
 
 `round1.sh` reads the pairing key from `PAIR_KEY_FILE` (default `~/.nearrtc-pair.key`,
 64 hex chars, mode 600). Deliver it with `scp`, not on a command line: the whole

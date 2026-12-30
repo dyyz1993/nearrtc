@@ -185,7 +185,7 @@ class Trial:
         turn, credential = await turn_server(stack, self.opts.bind, self.opts.peer)
         desktop = PauseTrial(
             self.opts.source,
-            self.out / (self.name + ".viewer.json"),
+            self.out / "raw" / (self.name + ".viewer.json"),
             self.hello["rate"],
             # The TailRemote page needs only the settle arm's flags: reference
             # frames and the retained last image.
