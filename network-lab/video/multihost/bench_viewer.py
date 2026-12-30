@@ -362,10 +362,12 @@ async def serve(opts):
         server = await asyncio.start_server(viewer.handle, opts.bind, opts.directory_port)
         stack.callback(server.close)
         served = 0
+        live = set()  # control connections still open
 
         async def control(reader, writer):
             nonlocal served
             channel = await Channel(reader, writer).start()
+            live.add(channel)
             trial = None
 
             async def hello(msg):
@@ -397,13 +399,17 @@ async def serve(opts):
             channel.on("start", start)
             channel.on("stop", stop)
             await channel.closed.wait()
+            live.discard(channel)
             if trial:
                 await trial.close()
 
         server = await asyncio.start_server(control, opts.bind, opts.control_port, limit=LIMIT)
         stack.callback(server.close)
         print("viewer ready", opts.bind, opts.control_port, flush=True)
-        while not opts.trials or served < opts.trials:
+        # Keep serving until the last reply has gone out: the sender closes
+        # the connection once it has the result, so wait for open connections
+        # as well as the trial count, or the final reply is lost at shutdown.
+        while not opts.trials or served < opts.trials or live:
             await asyncio.sleep(0.5)
 
 
