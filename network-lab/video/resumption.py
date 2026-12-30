@@ -48,6 +48,16 @@ def display(pair):
     return f"{pair[0]}:{pair[1]}"
 
 
+class PipeReader:
+    """A read-only view of a pipe for av.open: no seek(), so PyAV treats it as a stream."""
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def read(self, size=-1):
+        return self.raw.read(size)
+
+
 class Directory:
     def __init__(self, secret):
         self.secret = secret
@@ -544,9 +554,12 @@ async def main():
                     return
                 # Demux a paced Annex B stream without stalling directory
                 # refresh or restart detection when the source goes idle.
+                # PyAV calls seek() on whatever it is given and a pipe cannot:
+                # on Windows that aborts av.open (EINVAL), so hand it an
+                # object that only reads.
                 stream = await asyncio.to_thread(
                     av.open,
-                    sys.stdin.buffer,
+                    PipeReader(sys.stdin.buffer),
                     format="h264",
                     options={"probesize": "32768", "analyzeduration": "1"},
                 )
