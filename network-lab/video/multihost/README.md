@@ -53,3 +53,14 @@ emulated. See the [P1 design](../../../docs/plans/2026-12-30-p1-two-host-timelin
 On Ubuntu 24.04 containers `python3.12 -m venv` needs `python3.12-venv`, and when
 rustup has no default toolchain the scripts export `RUSTUP_TOOLCHAIN=stable`, which
 installs the toolchain without changing the account's default.
+
+A macOS viewer needs `TURN_SERVER=/opt/homebrew/bin/turnserver` (brew is not on a
+non-login PATH) and a `chromium` shim that names the revision Playwright installed
+(`~/Library/Caches/ms-playwright/chromium-<rev>/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`);
+a `chromium-*` glob can pick a newer browser another project installed. The viewer
+binds the rx worker to loopback and decodes in software (VideoToolbox hands the
+page NV12, the probe wants I420); there is no `setsid`, so it exits by itself after
+`--trials N`. Both halves are written under `raw/` before the `stop` reply, so a
+reply lost on a slow path costs nothing:
+
+    python3 -B multihost/merge_bench.py raw/<name>.sender.json raw/<name>.viewer.json <name>.json
