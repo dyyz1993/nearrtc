@@ -49,7 +49,10 @@ def cli(work, ev, arm, t_ev, t_up, summary):
 
 
 def bench(work, outage, arm, t_ev, t_up, rc):
-    path = work / "bench" / "trials-p3" / f"moving-500-r1-{arm}-s60.json"
+    # The 2 s pass ran as round 1, the 10 s pass (rerun after a name clash) as round 5.
+    path = work / "bench" / "trials-p3" / f"moving-500-r{1 if outage == 2 else 5}-{arm}-s60.json"
+    if rc:
+        return {"kind": "bench-link", "outage": outage, "arm": arm, "rc": rc, "error": "trial failed"}
     if not path.exists():
         return {"kind": "bench-link", "outage": outage, "arm": arm, "rc": rc, "error": "no trial file"}
     d = json.loads(path.read_text())
