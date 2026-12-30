@@ -41,6 +41,7 @@ from bench_channel import LIMIT, Channel, ChannelError, mono, on_probe, trace_st
 from mobility import HERE, configure_turn, shutdown  # noqa: E402
 from resumption import ENTRY, Directory, Endpoint  # noqa: E402
 from settle_bench import PauseTrial  # noqa: E402
+from shaper import Shape  # noqa: E402
 
 LOCAL = "127.0.0.1"
 
@@ -192,7 +193,18 @@ class Trial:
     async def open(self, channel):
         self.channel = channel
         stack = self.stack
-        self.trace("hello: turn")
+        # The sender names the shape; a viewer started with --shape only serves
+        # senders that ask for exactly that one.
+        wanted = self.hello.get("shape")
+        if wanted:
+            if self.kind != "near":
+                raise ValueError("shape applies to the near arms only")
+            if self.opts.shape and str(Shape.parse(self.opts.shape)) != wanted:
+                raise ValueError(f"viewer is shaped {self.opts.shape}, sender asked {wanted}")
+            self.shape = Shape.parse(wanted, seed=self.hello.get("seed", 0))
+        else:
+            self.shape = None
+        self.trace(f"hello: turn (shape {self.shape or 'none'})")
         log = open(self.out / "raw" / f"{self.name}.turn.log", "wb")
         stack.callback(log.close)
         turn, credential = await turn_server(stack, self.opts.bind, self.opts.peer, log)
@@ -335,6 +347,8 @@ class Trial:
             "captures": captures,
             "relay": "%s:%d" % self.relay.address if self.relay else None,
             "relay_counts": self.relay.counts if self.relay else None,
+            # Shaping lives on the sender; the viewer only records what was asked.
+            "shaper": {"shape": str(self.shape) if self.shape else None, "viewer_to_host": None},
         }
 
     async def close(self):
@@ -426,6 +440,10 @@ def main():
     p.add_argument("--directory-port", type=int, default=45780)
     p.add_argument("--control-port", type=int, default=45790)
     p.add_argument("--trials", type=int, default=0, help="exit after this many trials (0: serve until killed)")
+    p.add_argument(
+        "--shape",
+        help="only serve senders asking for this shape (default: adopt whatever the sender asks)",
+    )
     opts = p.parse_args()
     asyncio.run(serve(opts))
 

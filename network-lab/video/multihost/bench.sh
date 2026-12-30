@@ -18,6 +18,8 @@
 #   B_IP A_IP A_LOCAL CONTROL_PORT DIRECTORY_PORT
 #   REPO VENV WORK_DIR PAIR_KEY_FILE SOURCE TAIL OUT
 #   NETWORK RATE ROUND TAIL_KBPS IFACE
+#   SHAPE  path shaping for the near arms, e.g. "delay=155,loss=1,rate=500" (one-way
+#          delay ms, loss %, rate cap kbps); the viewer adopts what the sender asks
 set -u
 : "${B_IP:=127.0.0.1}"
 : "${A_IP:=127.0.0.1}"
@@ -93,6 +95,7 @@ case "${1:-}" in
     extra=()
     [ -n "${TAIL_KBPS:-}" ] && extra+=(--tail-kbps "$TAIL_KBPS")
     [ -n "${IFACE:-}" ] && extra+=(--iface "$IFACE")
+    [ -n "${SHAPE:-}" ] && extra+=(--shape "$SHAPE")
     exec python -B "$LAB/bench_sender.py" --control "$B_IP:$CONTROL_PORT" --local "$A_LOCAL" \
       --source "$SOURCE" --tailremote "$TAIL" --out "$OUT" --mode "$mode" --network "$NETWORK" \
       --rate "$RATE" --round "$ROUND" --directory-port "$DIRECTORY_PORT" ${extra[@]+"${extra[@]}"} "$@" ;;

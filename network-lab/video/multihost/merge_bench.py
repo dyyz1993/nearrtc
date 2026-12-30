@@ -97,6 +97,14 @@ def merge(sender, viewer):
                 (iface["rx"][1] - iface["rx"][0], iface["pre"][1]),
             )
         ]
+    # Both directions are counted by the sender's forwarder; the viewer's half only echoes the shape.
+    host, view = sender.get("shaper") or {}, viewer.get("shaper") or {}
+    shape = host.get("shape") or view.get("shape")
+    a_to_b, b_to_a = host.get("host_to_viewer"), host.get("viewer_to_host")
+
+    def dropped(counts):
+        return sum(counts.get(key, 0) for key in ("lost", "overflow")) if counts else 0
+
     return {
         "two_host": True,
         "clock": clock.summary(),
@@ -108,7 +116,8 @@ def merge(sender, viewer):
         "capacity": sender["config"]["rate"] / 1000,
         "seed": sender["config"]["seed"],
         "injected": [],
-        "overflow": 0,
+        "overflow": ((a_to_b or {}).get("overflow", 0) + (b_to_a or {}).get("overflow", 0)) if shape else 0,
+        "shaper": {"shape": shape, "host_to_viewer": a_to_b, "viewer_to_host": b_to_a} if shape else None,
         "levels": [],
         "protected": sender["config"]["protect"],
         "repaired": viewer["repaired"] if sender["kind"] == "near" else None,
@@ -128,7 +137,7 @@ def merge(sender, viewer):
         "events": events,
         "offers": [round(from_viewer(t * 1000) / 1000, 4) for t in viewer["offers"]],
         "wire": wire,
-        "lost": None,
+        "lost": dropped(a_to_b) + dropped(b_to_a) if shape else None,
         "moves": [viewer["relay"]] if viewer.get("relay") else [],
         "transport": None,
         "complete": viewer["complete"] if sender["kind"] == "near" else None,

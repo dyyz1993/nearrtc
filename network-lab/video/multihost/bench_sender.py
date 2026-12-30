@@ -33,11 +33,42 @@ from mobility import build  # noqa: E402
 from qhd import Host  # noqa: E402
 from resumption import Endpoint  # noqa: E402
 from settle_bench import PROFILES, PauseTrial  # noqa: E402
+from shaper import Forwarder, Shape  # noqa: E402
 
 
 def address(text):
     ip, port = text.rsplit(":", 1)
     return ip, int(port)
+
+
+class ShapedEndpoint(Endpoint):
+    """Sender worker whose datagrams pass through a local forwarder before the peer.
+
+    The forwarder exists before "hello" so the viewer can be told to return
+    to it; the viewer's relay address is only known once the directory pairs
+    the two, which is when start() fills it in."""
+
+    def __init__(self, *args, shape=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.shape = shape
+        self.forwarder = None
+
+    async def start(self, epoch, peer):
+        await self.stop()
+        if self.forwarder:
+            self.forwarder.dest = peer
+            peer = self.forwarder.address
+        await super().start(epoch, peer)
+
+    def shaper_stats(self):
+        if not self.forwarder:
+            return None
+        return dict(self.forwarder.stats(), shape=str(self.shape))
+
+    def close(self):
+        if self.forwarder:
+            self.forwarder.close()
+            self.forwarder = None
 
 
 class Iface:
@@ -83,7 +114,10 @@ async def run(opts, tmp):
         raise SystemExit("NEARRTC_PAIR_KEY must contain a random 32-byte hex pairing secret")
     opts.out.mkdir(parents=True, exist_ok=True)
     kind = "tail" if opts.mode == "tail" else "near"
+    shape = Shape.parse(opts.shape, seed=90 + opts.round) if opts.shape else None
     name = f"{opts.network}-{opts.rate}-r{opts.round}-{opts.mode}"
+    if shape:
+        name += "-" + shape.tag()
     target = opts.out / f"{name}.json"
     if target.exists():
         raise FileExistsError(target)
@@ -107,11 +141,12 @@ async def run(opts, tmp):
         stack.callback(channel.writer.close)
         tx = host_process = job = None
         if kind == "near":
-            tx = Endpoint(
+            tx = ShapedEndpoint(
                 secret,
                 directory,
                 True,
                 (host, port),
+                shape=shape,
                 protect=desktop.protection,
                 on_refresh=refresh.set,
                 on_report=desktop.encoder.controller.report
@@ -122,6 +157,16 @@ async def run(opts, tmp):
             trace_start(tx, "tx")
             job = asyncio.create_task(tx.run())
             stack.callback(job.cancel)
+            stack.callback(tx.close)
+            if shape:
+                # The viewer returns to the forwarder, so the worker's peer is
+                # the forwarder on both directions; the relay address arrives
+                # with the pairing.
+                tx.forwarder = Forwarder(shape, (host, port))
+                fwd = await tx.forwarder.bind()
+                print(f"shaper {shape} forwarder {fwd}", file=sys.stderr, flush=True)
+            else:
+                fwd = None
         else:
             native = opts.native or tmp / "lab.so"
             if not opts.native:
@@ -160,7 +205,9 @@ async def run(opts, tmp):
             rate=opts.rate,
             seconds=desktop.seconds,
             tail_kbps=opts.tail_kbps,
-            sender=f"{host}:{port}",
+            sender="%s:%d" % fwd if fwd else f"{host}:{port}",
+            seed=90 + opts.round,
+            shape=str(shape) if shape else None,
         )
         if tx:
             await asyncio.wait_for(tx.ready.wait(), 30)
@@ -241,6 +288,7 @@ async def run(opts, tmp):
             "sent_bytes": sent_bytes,
             "probes": probes,
             "iface": iface.data,
+            "shaper": tx.shaper_stats() if tx else None,
         }
         # Both halves go to disk on their own side first, so a lost reply can
         # still be merged later from the two files.
@@ -285,9 +333,20 @@ def main():
     p.add_argument("--native", type=Path, help="prebuilt TailRemote lab.so")
     p.add_argument("--iface", help="interface toward the viewer for wire counters")
     p.add_argument("--directory-port", type=int, default=45780)
+    p.add_argument(
+        "--shape",
+        help="path shaping each way: delay=<ms>,loss=<%>,rate=<kbps>,queue=<ms> (NearRTC arms only)",
+    )
     opts = p.parse_args()
     if opts.tail_kbps is not None and (opts.mode != "tail" or not 100 <= opts.tail_kbps <= opts.rate):
         p.error("--tail-kbps applies to --mode tail only")
+    if opts.shape and opts.mode == "tail":
+        p.error("--shape applies to the latest and replay arms only")
+    if opts.shape:
+        try:
+            Shape.parse(opts.shape)
+        except ValueError as exc:
+            p.error(str(exc))
     with tempfile.TemporaryDirectory() as tmp:
         asyncio.run(run(opts, Path(tmp)))
 

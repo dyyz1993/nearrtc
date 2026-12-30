@@ -156,9 +156,10 @@ if __name__ == "__main__":
         tr = load(path)
         if tr["mode"] not in opts.modes or (opts.seeds and tr["seed"] not in opts.seeds):
             continue
-        rows.append((tr["seed"], tr["mode"], report(tr, opts.min_gap)))
+        rows.append((tr["seed"], tr["mode"], path.stem, report(tr, opts.min_gap)))
     print("\n=== summary ===")
-    print(f"{'seed':>5} {'mode':>7} {'nacks':>6} {'dec gaps':>9} {'nack-explained':>14} {'pres gaps':>10} {'policy-only':>12} {'trimmed':>8} {'enc skips':>9}")
-    for seed, mode, r in sorted(rows):
+    print(f"{'seed':>5} {'mode':>7} {'nacks':>6} {'dec gaps':>9} {'nack-explained':>14} {'pres gaps':>10} {'policy-only':>12} {'trimmed':>8} {'enc skips':>9}  trial")
+    # Several trials can share a seed and mode (shaped paths); the stem keeps the order total.
+    for seed, mode, stem, r in sorted(rows, key=lambda row: row[:3]):
         print(f"{seed:>5} {mode:>7} {r['nacks']:>6} {r['decode_gaps']:>9} {r['nack_explained']:>14} "
-              f"{r['presentation_gaps']:>10} {r['policy_only']:>12} {r['trimmed']:>8} {r['enc_skips']:>9}")
+              f"{r['presentation_gaps']:>10} {r['policy_only']:>12} {r['trimmed']:>8} {r['enc_skips']:>9}  {stem}")
