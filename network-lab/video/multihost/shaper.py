@@ -9,8 +9,15 @@ real path.
 """
 
 import asyncio
+import math
 import socket
 from collections import deque
+
+
+def show(value):
+    """A phase value for the shape string: inf is a lifted cap."""
+    return "none" if value == math.inf else f"{value:g}"
+
 
 OVERHEAD = 28  # IP + UDP, the same wire accounting as the single-host Link
 TICK = 0.00085  # do not turn a scheduler pause into a burst at the socket
@@ -78,8 +85,12 @@ class Shape:
                 raise ValueError(f"bad shape item: {item!r}")
             if key == "rate":
                 if value in ("none", "0"):
-                    # No cap in the base; a blackout inside a phase.
-                    fields[key] = None if allow_empty_rate else 0.0
+                    # No cap in the base; inside a phase "none" lifts the cap
+                    # again and "0" blacks the path out.
+                    if allow_empty_rate:
+                        fields[key] = None
+                    else:
+                        fields[key] = math.inf if value == "none" else 0.0
                 else:
                     fields[key] = float(value)
             else:
@@ -99,7 +110,7 @@ class Shape:
                     delay = over["delay"] if over["delay"] is not None else delay
                     loss = over["loss"] if over["loss"] is not None else loss
                     rate = over["rate"] if over["rate"] is not None else rate
-        return delay / 1000, loss, (rate or None), rate == 0
+        return delay / 1000, loss, (rate if rate and rate != math.inf else None), rate == 0
 
     @property
     def shaped(self):
@@ -110,7 +121,7 @@ class Shape:
         text += f",rate={self.rate_kbps:g}" if self.rate_kbps else ""
         for start, over in self.phases:
             text += f" + at{start:g}:" + ",".join(
-                f"{key}={value:g}" for key, value in over.items() if value is not None
+                f"{key}={show(value)}" for key, value in over.items() if value is not None
             )
         return text
 
@@ -120,7 +131,9 @@ class Shape:
         text += f"-r{self.rate_kbps:g}" if self.rate_kbps else ""
         for start, over in self.phases:
             text += f"-at{start:g}" + "".join(
-                f"{key[0]}{value:g}" for key, value in over.items() if value is not None
+                f"{key[0]}{'n' if value == math.inf else f'{value:g}'}"
+                for key, value in over.items()
+                if value is not None
             )
         return text
 

@@ -37,6 +37,13 @@ class ShapeTests(unittest.TestCase):
         self.assertEqual(shape.at(104.9), (0.155, 0.0, 3000.0, False))
         self.assertEqual(shape.at(105.0), (0.155, 0.0, 500.0, False))
         self.assertEqual(shape.at(108.0), (0.155, 0.0, None, True))
+        # A later phase can lift the cap again.
+        lifted = Shape.parse("rate=3000+at5:rate=0+at5.12:rate=none")
+        lifted.arm(0.0)
+        self.assertEqual(lifted.at(5.06), (0.0, 0.0, None, True))
+        self.assertEqual(lifted.at(5.12), (0.0, 0.0, None, False))
+        self.assertEqual(str(lifted), "delay=0,loss=0,queue=230,rate=3000 + at5:rate=0 + at5.12:rate=none")
+        self.assertEqual(lifted.tag(), "d0-l0-r3000-at5r0-at5.12rn")
         for text in ("rate=500+at5:rate=100+at3:rate=1", "rate=500+at5:", "rate=500+5:rate=1", "+at1:loss=101"):
             with self.assertRaises(ValueError, msg=text):
                 Shape.parse(text)
