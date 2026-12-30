@@ -2,6 +2,8 @@
 
 A multipath-first, low-latency real-time transport engine for Nearo.
 
+[中文交接文档 · 本地复测与多机测试](docs/VIDEO_HANDOFF_ZH.md)
+
 **V0.1:** Public; Linux x86-64; bidirectional; Direct-first; up to 10 Relay paths; standard WebRTC browser interoperability; multipath scheduling first.
 
 > Research scaffold only. Not a production-ready RTC engine. Rust is the production baseline; Rattle is an isolated verification experiment, not a production dependency.
