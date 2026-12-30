@@ -18,6 +18,21 @@ def unused(ip, kind=socket.SOCK_DGRAM):
         return display(sock.getsockname())
 
 
+def fresh_pair():
+    """Two fresh local addresses for the "address changed" boot.
+
+    Linux and Windows let a process bind 127.0.0.2 / 127.0.0.3; macOS has only
+    127.0.0.1 on lo0, so there the change is a new port on the same address.
+    """
+    try:
+        return unused("127.0.0.2"), unused("127.0.0.3")
+    except OSError:
+        sender, viewer = unused("127.0.0.1"), unused("127.0.0.1")
+        while sender == viewer:
+            viewer = unused("127.0.0.1")
+        return sender, viewer
+
+
 async def stop(proc):
     if proc.returncode is None:
         proc.kill()
@@ -56,7 +71,7 @@ async def run():
             if phase == 2:
                 await stop(server)
                 server = await spawn("directory")
-                sender, viewer = unused("127.0.0.2"), unused("127.0.0.3")
+                sender, viewer = fresh_pair()
             tx = await spawn("sender", sender)
             rx = await spawn("viewer", viewer)
             # Send actual IDRs and decode returned bytes. Fresh uniform

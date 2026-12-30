@@ -12,3 +12,33 @@ jobs:
         run: cargo fmt --manifest-path crates/Cargo.toml --all -- --check
       - name: Test workspace
         run: cargo test --manifest-path crates/Cargo.toml --workspace --locked
+  rust-windows-x86_64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test workspace
+        run: cargo test --manifest-path crates/Cargo.toml --workspace --locked
+      - name: Build the video worker
+        run: cargo build --manifest-path crates/Cargo.toml --locked --release --bin neartc-video
+  rust-macos-arm64:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test workspace
+        run: cargo test --manifest-path crates/Cargo.toml --workspace --locked
+      - name: Build the video worker
+        run: cargo build --manifest-path crates/Cargo.toml --locked --release --bin neartc-video
+  # The two-host bench's stdlib-only parts (UDP forwarder, control channel,
+  # offline merge, rate controller) on the platforms the product targets.
+  lab-python-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/checkout@v4
+      - name: Test the bench (stdlib only)
+        run: python -B -m unittest test_bench_shaper test_bench_merge test_bench_channel test_refine
+        working-directory: network-lab/video

@@ -48,6 +48,16 @@ def display(pair):
     return f"{pair[0]}:{pair[1]}"
 
 
+class PipeReader:
+    """A read-only view of a pipe for av.open: no seek(), so PyAV treats it as a stream."""
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def read(self, size=-1):
+        return self.raw.read(size)
+
+
 class Directory:
     def __init__(self, secret):
         self.secret = secret
@@ -358,7 +368,18 @@ class Endpoint:
         return True
 
 
+def fine_timer():
+    """Windows ticks every 15.6 ms by default; asyncio sleeps round up to a tick,
+    which turned the 30 fps pacing into a ~160 ms stall every few frames on
+    nearo-win-3. Ask for 1 ms for this process (Windows 10 2004+ scopes it)."""
+    if os.name == "nt":
+        import ctypes
+
+        ctypes.windll.winmm.timeBeginPeriod(1)
+
+
 async def main():
+    fine_timer()
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("role", choices=("directory", "sender", "viewer"))
     p.add_argument("directory", type=address)
@@ -554,9 +575,12 @@ async def main():
                     return
                 # Demux a paced Annex B stream without stalling directory
                 # refresh or restart detection when the source goes idle.
+                # PyAV calls seek() on whatever it is given and a pipe cannot:
+                # on Windows that aborts av.open (EINVAL), so hand it an
+                # object that only reads.
                 stream = await asyncio.to_thread(
                     av.open,
-                    sys.stdin.buffer,
+                    PipeReader(sys.stdin.buffer),
                     format="h264",
                     options={"probesize": "32768", "analyzeduration": "1"},
                 )

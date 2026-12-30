@@ -117,6 +117,14 @@ reply lost on a slow path costs nothing:
 
     python3 -B multihost/merge_bench.py raw/<name>.sender.json raw/<name>.viewer.json <name>.json
 
+Windows: CI (`rust-windows-x86_64`, `lab-python-windows`) builds the workspace and
+the `neartc-video` worker and runs the bench's stdlib-only tests on
+`windows-latest`. One platform fact matters for the shaper there: Windows timers
+tick every 15.6 ms unless raised, so a pacer spacing below one tick (8 ms at
+1 Mbit/s) can come out at a tick; the tests allow for it, and shaped Windows
+runs should state it. `bench.sh` needs a POSIX shell (Git Bash) and the viewer
+stops by itself after `--trials N` as on macOS.
+
 ### Reading the results
 
 Four scripts turn a trials directory into the tables the results pages use
