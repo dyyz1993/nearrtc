@@ -80,27 +80,52 @@ class PacerTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ForwarderTests(unittest.IsolatedAsyncioTestCase):
-    async def test_forwards_to_the_peer_through_the_pacer(self):
-        got = []
+    async def test_worker_and_peer_only_see_the_forwarder(self):
+        worker_got, peer_got = [], []
         loop = asyncio.get_running_loop()
-
-        def receive(data, addr):
-            got.append((loop.time(), data))
-
-        peer, _ = await loop.create_datagram_endpoint(lambda: Socket(receive), local_addr=("127.0.0.1", 0))
-        dest = peer.get_extra_info("sockname")
-        forwarder = Forwarder(Shape(delay_ms=30), dest)
+        worker, _ = await loop.create_datagram_endpoint(
+            lambda: Socket(lambda data, addr: worker_got.append((loop.time(), data, addr))),
+            local_addr=("127.0.0.1", 0),
+        )
+        peer, _ = await loop.create_datagram_endpoint(
+            lambda: Socket(lambda data, addr: peer_got.append((loop.time(), data, addr))),
+            local_addr=("127.0.0.1", 0),
+        )
+        forwarder = Forwarder(Shape(delay_ms=30), worker.get_extra_info("sockname"))
         local = await forwarder.bind()
-        worker, _ = await loop.create_datagram_endpoint(asyncio.DatagramProtocol, local_addr=("127.0.0.1", 0))
+        forwarder.dest = peer.get_extra_info("sockname")
         sent = loop.time()
         worker.sendto(b"media", local)
-        await wait(100)
-        self.assertEqual([data for _, data in got], [b"media"])
-        self.assertGreaterEqual(got[0][0] - sent, 0.025)
-        self.assertEqual(forwarder.stats()["out"], 1)
+        peer.sendto(b"pulse", local)
+        await wait(120)
+        self.assertEqual([data for _, data, _ in peer_got], [b"media"])
+        self.assertGreaterEqual(peer_got[0][0] - sent, 0.025)
+        self.assertEqual([data for _, data, _ in worker_got], [b"pulse"])
+        # Both sides see the forwarder as their only peer.
+        self.assertEqual((peer_got[0][2], worker_got[0][2]), (local, local))
+        stats = forwarder.stats()
+        self.assertEqual(stats["host_to_viewer"]["out"], 1)
+        self.assertEqual(stats["viewer_to_host"]["out"], 1)
         forwarder.close()
-        peer.close()
         worker.close()
+        peer.close()
+
+    async def test_worker_traffic_is_held_until_the_peer_is_known(self):
+        peer_got = []
+        loop = asyncio.get_running_loop()
+        peer, _ = await loop.create_datagram_endpoint(
+            lambda: Socket(lambda data, addr: peer_got.append(data)), local_addr=("127.0.0.1", 0)
+        )
+        worker, _ = await loop.create_datagram_endpoint(asyncio.DatagramProtocol, local_addr=("127.0.0.1", 0))
+        forwarder = Forwarder(Shape(), worker.get_extra_info("sockname"))
+        local = await forwarder.bind()
+        worker.sendto(b"early", local)
+        await wait(30)
+        self.assertEqual(peer_got, [])
+        self.assertEqual(forwarder.stats()["host_to_viewer"], {"in": 1, "out": 0, "lost": 0, "overflow": 0, "bits": 264, "peak_backlog_ms": 0.0})
+        forwarder.close()
+        worker.close()
+        peer.close()
 
 
 if __name__ == "__main__":

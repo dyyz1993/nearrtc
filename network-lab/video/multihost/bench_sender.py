@@ -42,7 +42,11 @@ def address(text):
 
 
 class ShapedEndpoint(Endpoint):
-    """Sender worker whose datagrams pass through a local forwarder before the peer."""
+    """Sender worker whose datagrams pass through a local forwarder before the peer.
+
+    The forwarder exists before "hello" so the viewer can be told to return
+    to it; the viewer's relay address is only known once the directory pairs
+    the two, which is when start() fills it in."""
 
     def __init__(self, *args, shape=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -51,17 +55,15 @@ class ShapedEndpoint(Endpoint):
 
     async def start(self, epoch, peer):
         await self.stop()
-        if self.shape:
-            # The base start() calls stop() again, so the forwarder must not
-            # live inside stop(); it is replaced on every (re)pair instead.
-            old, self.forwarder = self.forwarder, Forwarder(self.shape, peer)
-            peer = await self.forwarder.bind()
-            if old:
-                old.close()
+        if self.forwarder:
+            self.forwarder.dest = peer
+            peer = self.forwarder.address
         await super().start(epoch, peer)
 
     def shaper_stats(self):
-        return self.forwarder.stats() if self.forwarder else None
+        if not self.forwarder:
+            return None
+        return dict(self.forwarder.stats(), shape=str(self.shape))
 
     def close(self):
         if self.forwarder:
@@ -156,6 +158,15 @@ async def run(opts, tmp):
             job = asyncio.create_task(tx.run())
             stack.callback(job.cancel)
             stack.callback(tx.close)
+            if shape:
+                # The viewer returns to the forwarder, so the worker's peer is
+                # the forwarder on both directions; the relay address arrives
+                # with the pairing.
+                tx.forwarder = Forwarder(shape, (host, port))
+                fwd = await tx.forwarder.bind()
+                print(f"shaper {shape} forwarder {fwd}", file=sys.stderr, flush=True)
+            else:
+                fwd = None
         else:
             native = opts.native or tmp / "lab.so"
             if not opts.native:
@@ -194,7 +205,7 @@ async def run(opts, tmp):
             rate=opts.rate,
             seconds=desktop.seconds,
             tail_kbps=opts.tail_kbps,
-            sender=f"{host}:{port}",
+            sender="%s:%d" % fwd if fwd else f"{host}:{port}",
             seed=90 + opts.round,
             shape=str(shape) if shape else None,
         )
@@ -277,7 +288,7 @@ async def run(opts, tmp):
             "sent_bytes": sent_bytes,
             "probes": probes,
             "iface": iface.data,
-            "shaper": {"shape": str(shape) if shape else None, "host_to_viewer": tx.shaper_stats() if tx else None},
+            "shaper": tx.shaper_stats() if tx else None,
         }
         # Both halves go to disk on their own side first, so a lost reply can
         # still be merged later from the two files.

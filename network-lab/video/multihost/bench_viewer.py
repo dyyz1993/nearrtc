@@ -41,7 +41,7 @@ from bench_channel import LIMIT, Channel, ChannelError, mono, on_probe, trace_st
 from mobility import HERE, configure_turn, shutdown  # noqa: E402
 from resumption import ENTRY, Directory, Endpoint  # noqa: E402
 from settle_bench import PauseTrial  # noqa: E402
-from shaper import Pacer, Shape  # noqa: E402
+from shaper import Shape  # noqa: E402
 
 LOCAL = "127.0.0.1"
 
@@ -134,22 +134,13 @@ class Forwarder(Directory):
 
 
 class Relay:
-    """The viewer's TURN/TCP last hop: rx worker -> forwarder -> TURN client -> host.
+    """The viewer's TURN/TCP last hop: rx worker -> forwarder -> TURN client -> host."""
 
-    With a shape, datagrams wait in a pacer in front of the TURN client, so
-    the viewer -> host direction sees the same delay, loss and rate as the
-    host -> viewer direction sees on the sender."""
-
-    def __init__(self, turn, credential, peer, rx, shape=None):
+    def __init__(self, turn, credential, peer, rx):
         self.turn, self.credential, self.peer, self.rx = turn, credential, peer, rx
         self.client = self.out = None
         self.address = None  # where the turnserver relays from; advertised to the host
         self.counts = [0, 0]  # datagrams rx -> TURN client, TURN client -> rx
-        self.pacer = Pacer(shape, self.to_turn) if shape else None
-
-    def to_turn(self, data):
-        if self.client:
-            self.client.sendto(data, self.peer)
 
     async def allocate(self):
         self.client, _ = await create_turn_endpoint(
@@ -169,22 +160,14 @@ class Relay:
     def from_viewer(self, data, addr):
         if addr == self.rx and self.client:
             self.counts[0] += 1
-            if self.pacer:
-                self.pacer.push(data)
-            else:
-                self.to_turn(data)
+            self.client.sendto(data, self.peer)
 
     def from_turn(self, data, addr):
         if addr == self.peer and self.out and not self.out.is_closing():
             self.counts[1] += 1
             self.out.sendto(data, self.rx)
 
-    def shaper_stats(self):
-        return self.pacer.stats() if self.pacer else None
-
     def close(self):
-        if self.pacer:
-            self.pacer.close()
         if self.client:
             self.client.close()
 
@@ -242,7 +225,7 @@ class Trial:
             # loopback; macOS refuses sends from a loopback socket to the
             # machine's own Tailscale address.
             rx = (LOCAL, free_port(LOCAL))
-            self.relay = Relay(turn, credential, address(self.hello["sender"]), rx, self.shape)
+            self.relay = Relay(turn, credential, address(self.hello["sender"]), rx)
             await self.relay.allocate()
             self.directory.forwarder = await self.relay.bind(stack)
             self.rx = Endpoint(
@@ -364,10 +347,8 @@ class Trial:
             "captures": captures,
             "relay": "%s:%d" % self.relay.address if self.relay else None,
             "relay_counts": self.relay.counts if self.relay else None,
-            "shaper": {
-                "shape": str(self.shape) if self.shape else None,
-                "viewer_to_host": self.relay.shaper_stats() if self.relay else None,
-            },
+            # Shaping lives on the sender; the viewer only records what was asked.
+            "shaper": {"shape": str(self.shape) if self.shape else None, "viewer_to_host": None},
         }
 
     async def close(self):

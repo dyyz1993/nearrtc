@@ -1,11 +1,11 @@
 """User-space path shaping for the two-host bench: one-way delay, loss and a rate cap.
 
 The fleet's Linux boxes are containers whose kernel has neither sch_netem nor
-sch_tbf, so the bench carries its own shaper. The sender's worker sends to a
-local forwarder that paces, delays and drops before the real peer (host ->
-viewer); the viewer's TURN last hop pushes its datagrams through the same
-pacer before the TURN client (viewer -> host). The control channel and the
-clock probes are not shaped, so the clock fit keeps measuring the real path.
+sch_tbf, so the bench carries its own shaper. On the sender, the worker and
+the viewer's relay only ever talk to a local forwarder bound to the host
+address, which paces, delays and drops both directions. The control channel
+and the clock probes are not shaped, so the clock fit keeps measuring the
+real path.
 """
 
 import asyncio
@@ -127,33 +127,46 @@ class Pacer:
 
 
 class Forwarder:
-    """Host -> viewer: the worker sends here, the pacer sends to the real peer."""
+    """Both directions, on the sender's side.
 
-    def __init__(self, shape, dest):
-        self.dest = dest
-        self.transport = None
-        self.pacer = Pacer(shape, self.send)
+    The worker learns its peer from the source of the first return packet, so
+    a one-way forwarder in front of it is bypassed: the worker keeps sending
+    straight to the viewer's relay. Here the forwarder binds the host address,
+    the viewer is told to return to it, and the worker only ever sees it. """
 
-    async def bind(self, listen="127.0.0.1"):
+    def __init__(self, shape, host, dest=None):
+        self.host, self.dest = host, dest  # our worker's address, the viewer's relay
+        self.transport = self.address = None
+        self.out = Pacer(shape, self.to_viewer)  # host -> viewer
+        back = Shape(shape.delay_ms, shape.loss, shape.rate_kbps, shape.queue_ms, shape.seed + 1)
+        self.back = Pacer(back, self.to_host)  # viewer -> host
+
+    async def bind(self):
         loop = asyncio.get_running_loop()
         self.transport, _ = await loop.create_datagram_endpoint(
-            lambda: Socket(self.receive), local_addr=(listen, 0)
+            lambda: Socket(self.receive), local_addr=(self.host[0], 0)
         )
         self.transport.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2**21)
-        return self.transport.get_extra_info("sockname")
+        self.address = self.transport.get_extra_info("sockname")
+        return self.address
 
     def receive(self, data, addr):
-        self.pacer.push(data)
+        (self.out if addr == self.host else self.back).push(data)
 
-    def send(self, data):
-        if self.transport and not self.transport.is_closing():
+    def to_viewer(self, data):
+        if self.dest and self.transport and not self.transport.is_closing():
             self.transport.sendto(data, self.dest)
 
+    def to_host(self, data):
+        if self.transport and not self.transport.is_closing():
+            self.transport.sendto(data, self.host)
+
     def stats(self):
-        return self.pacer.stats()
+        return {"host_to_viewer": self.out.stats(), "viewer_to_host": self.back.stats()}
 
     def close(self):
-        self.pacer.close()
+        self.out.close()
+        self.back.close()
         if self.transport:
             self.transport.close()
             self.transport = None
