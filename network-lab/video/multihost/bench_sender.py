@@ -201,8 +201,11 @@ async def run(opts, tmp):
                     public = fwd
                 else:
                     public = (host, local)
+                # The host binds `host`: loopback in the single-host bench, the
+                # machine's own address when the sender is another machine.
                 answer = re.sub(
-                    r"(?m)^(a=candidate:\S+ 1 udp \d+ )127\.0\.0\.1 \d+",
+                    r"(?m)^(a=candidate:\S+ 1 udp \d+ )(?:127\.0\.0\.1|"
+                    + re.escape(host) + r") \d+",
                     lambda m: f"{m[1]}{public[0]} {public[1]}",
                     answer,
                 )
