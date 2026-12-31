@@ -98,15 +98,13 @@ pub fn query(
     let mut tag = [0u8; 32];
     stream.read_exact(&mut tag)?;
     signed.extend_from_slice(&answer);
-    if std::env::var_os("NEARRTC_PAIRING_DEBUG").is_some() {
-        let expected = mac(secret, b"answer", &signed);
-        eprintln!(
-            "pairing debug: signed={signed:02x?} tag={tag:02x?} expected={expected:02x?}"
-        );
-    }
+    // The supervisor's tag covers the purpose prefix too; `hmac::verify`
+    // alone would hash the bare message.
+    let mut proof = b"nearrtc/resume/v1/answer".to_vec();
+    proof.extend_from_slice(&signed);
     if hmac::verify(
         &hmac::Key::new(hmac::HMAC_SHA256, secret),
-        &signed,
+        &proof,
         &tag,
     )
     .is_err()
