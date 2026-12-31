@@ -587,7 +587,7 @@ async def main():
         p.error("--local is required for a media endpoint")
     else:
 
-        def receive(index, key, data):
+        async def receive(index, key, data):
             if args.records:
                 write_record(sys.stdout.buffer, key, data)
             else:

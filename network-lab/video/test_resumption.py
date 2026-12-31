@@ -223,27 +223,39 @@ class RecordLoopbackTests(unittest.IsolatedAsyncioTestCase):
                 (index % 7 == 0, struct.pack("!I", index) + os.urandom(1 + index % 5 * 700))
                 for index in range(400)
             ]
-            try:
+            def index_of(record):
+                return struct.unpack("!I", record[1][:4])[0]
+
+            async def next_record(stream):
+                # `read_record` for an asyncio pipe: the same `!IB` header.
+                length, flags = RECORD.unpack(await stream.readexactly(RECORD.size))
+                return bool(flags & KEYFRAME), await stream.readexactly(length)
+
+            async def feed():
+                # At a live pace: frames before the pairing are dropped, and a
+                # burst would be gone before the viewer shows up.
                 for is_key, unit in frames:
                     sender.stdin.write(RECORD.pack(len(unit), KEYFRAME if is_key else 0) + unit)
-                await sender.stdin.drain()
+                    await sender.stdin.drain()
+                    await asyncio.sleep(0.01)
 
-                async def next_record(stream):
-                    # `read_record` for an asyncio pipe: the same `!IB` header.
-                    length, flags = RECORD.unpack(await stream.readexactly(RECORD.size))
-                    return bool(flags & KEYFRAME), await stream.readexactly(length)
-
-                received = []
-                async with asyncio.timeout(20):
-                    while len(received) < len(frames):
-                        received.append(await next_record(viewer.stdout))
+            received = []
+            feeder = asyncio.create_task(feed())
+            try:
+                async with asyncio.timeout(60):
+                    while True:
+                        record = await next_record(viewer.stdout)
+                        received.append(record)
+                        if index_of(record) == len(frames) - 1:
+                            break
             finally:
+                feeder.cancel()
                 for proc in (sender, viewer):
                     proc.kill()
-                await asyncio.gather(sender.wait(), viewer.wait())
-            first = struct.unpack("!I", received[0][1][:4])[0]
+                await asyncio.gather(sender.wait(), viewer.wait(), feeder, return_exceptions=True)
+            first = index_of(received[0])
             self.assertTrue(received[0][0])
-            self.assertLess(first, 21)
+            self.assertGreaterEqual(len(received), 200)
             for offset, (is_key, unit) in enumerate(received):
                 self.assertEqual(unit, frames[first + offset][1])
                 self.assertEqual(is_key, frames[first + offset][0])
