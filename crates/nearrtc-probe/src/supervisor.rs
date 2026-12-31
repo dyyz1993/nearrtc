@@ -272,19 +272,18 @@ impl Worker {
                         decrypt,
                         tx,
                         path,
+                        shared: Arc::clone(&shared),
                         delivered: 0,
                         gated: 0,
                         failed: 0,
                         dropped: 0,
+                        published: [0; 4],
+                        seen: 0,
                     };
                     let path = Arc::clone(&sink.path);
                     let stats = video::receive(vec![path], COUNT, &mut sink, &mut events);
-                    let mut tally = shared.stats.lock().unwrap();
-                    tally.delivered += sink.delivered;
-                    tally.gated += sink.gated + sink.decrypt.gated;
-                    tally.failed += sink.failed + sink.decrypt.failed;
-                    tally.dropped += sink.dropped;
-                    tally.worker = Some(match &stats {
+                    sink.publish();
+                    shared.stats.lock().unwrap().worker = Some(match &stats {
                         Ok(stats) => format!(
                             "{{\"packets\":{:?},\"completed\":{},\"missing\":{},\"duplicates\":{},\"repaired\":{}}}",
                             stats.packets, stats.completed, stats.missing, stats.duplicates, stats.repaired
@@ -331,10 +330,33 @@ struct RecordSink {
     decrypt: Decrypt,
     tx: SyncSender<Frame>,
     path: Arc<Path>,
+    shared: Arc<Shared>,
     delivered: u64,
     gated: u64,
     failed: u64,
     dropped: u64,
+    /// What the shared tally already holds of each counter.
+    published: [u64; 4],
+    seen: u64,
+}
+
+impl RecordSink {
+    /// Moves the counters since the last call into the shared tally, so a
+    /// HUD sees progress while the receiver runs.
+    fn publish(&mut self) {
+        let now = [
+            self.delivered,
+            self.gated + self.decrypt.gated,
+            self.failed + self.decrypt.failed,
+            self.dropped,
+        ];
+        let mut tally = self.shared.stats.lock().unwrap();
+        tally.delivered += now[0] - self.published[0];
+        tally.gated += now[1] - self.published[1];
+        tally.failed += now[2] - self.published[2];
+        tally.dropped += now[3] - self.published[3];
+        self.published = now;
+    }
 }
 
 impl Write for RecordSink {
@@ -346,6 +368,10 @@ impl Write for RecordSink {
                 break;
             }
             let record: Vec<u8> = self.pending.drain(..8 + size).collect();
+            self.seen += 1;
+            if self.seen % 64 == 0 {
+                self.publish();
+            }
             let frame = match self.decrypt.open(&record) {
                 Ok(Some(frame)) => frame,
                 Ok(None) => {
@@ -441,10 +467,17 @@ mod tests {
             decrypt: Decrypt::new(&key).unwrap(),
             tx,
             path,
+            shared: Arc::new(Shared {
+                frames: Mutex::new(None),
+                status: Mutex::new(Status::Idle),
+                stats: Mutex::new(Stats::default()),
+            }),
             delivered: 0,
             gated: 0,
             failed: 0,
             dropped: 0,
+            published: [0; 4],
+            seen: 0,
         };
         let mut stream = Vec::new();
         // A delta before any keyframe, then a keyframe, then the expected delta.
