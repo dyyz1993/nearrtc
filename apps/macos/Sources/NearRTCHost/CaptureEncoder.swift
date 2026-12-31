@@ -32,6 +32,8 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     private(set) var skipped = 0
     /// Frames the encoder itself threw away to keep up (`frameDropped`).
     private(set) var encoderDrops = 0
+    /// Encode callbacks that came back without a frame.
+    private(set) var silent = 0
     private var sequence: Int64 = 0
     private var lumaChecked = false
 
@@ -67,6 +69,13 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         source.start(fps: fps)
         synthetic = source
         log("synthetic \(width)x\(height) \(fps) fps target \(kbps) kbps encoder=\(hardware ? "hardware" : "software")")
+    }
+
+    /// Per-interval counters for `host-stats`.
+    func resetCounters() {
+        skipped = 0
+        encoderDrops = 0
+        silent = 0
     }
 
     func stop() {
@@ -168,9 +177,11 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
                     return
                 }
                 if flags.contains(.frameDropped) { self.encoderDrops += 1 }
-                if let sampleBuffer, let (unit, key) = Self.accessUnit(sampleBuffer) {
-                    self.onFrame?(unit, key)
+                guard let sampleBuffer, let (unit, key) = Self.accessUnit(sampleBuffer) else {
+                    self.silent += 1
+                    return
                 }
+                self.onFrame?(unit, key)
             }
         if status != noErr {
             pending -= 1

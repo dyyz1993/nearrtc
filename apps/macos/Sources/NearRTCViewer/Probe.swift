@@ -1,3 +1,4 @@
+import CoreImage
 import CoreVideo
 import Foundation
 import NearRTCWires
@@ -52,9 +53,22 @@ final class Probe {
     /// the probe target's surround (an eighth of the short side right and below
     /// the centre), clear of the centre block and its digit whatever the
     /// capture scale.
+    private var observations = 0
+    /// Every 15th of the first 90 frames is written here as a PNG: what the
+    /// viewer really shows, for the record and for checking the sample point.
+    var snapshotDirectory: String?
+
     func observe(_ buffer: CVPixelBuffer, sequence: Int) {
         let luma = Self.patchLuma(buffer)
         guard let luma else { return }
+        observations += 1
+        if observations % 15 == 1 { log(String(format: "probe-luma %.3f seq=%d", luma, sequence)) }
+        if let snapshotDirectory, observations % 15 == 1, observations <= 91 {
+            let image = CIImage(cvPixelBuffer: buffer)
+            if let data = CIContext().pngRepresentation(of: image, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!) {
+                try? data.write(to: URL(fileURLWithPath: String(format: "%@/frame-%03d.png", snapshotDirectory, observations)))
+            }
+        }
         queue.async { [self] in
             defer { last = luma }
             guard let previous = last, abs(luma - previous) > 0.4 else { return }

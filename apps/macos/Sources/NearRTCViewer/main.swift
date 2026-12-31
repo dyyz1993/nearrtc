@@ -103,9 +103,13 @@ final class ViewerDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             view.onBeforePresent = { [weak self] buffer, sequence in self?.probe?.observe(buffer, sequence: sequence) }
             view.onPresented = { [weak self] sequence, presented, arrived in
                 guard let self else { return }
+                // The lab Mac is a VM whose paravirtualized GPU reports no
+                // present time: fall back to when the handler ran.
+                let shown = presented > 0 ? presented : monotonic()
+                if self.presents == 0 { log(String(format: "present-base presented=%.3f fallback=%.3f", presented, shown)) }
                 self.presents += 1
-                self.presentMs += max(0, presented - arrived) * 1000
-                self.probe?.presented(sequence: sequence, at: presented)
+                self.presentMs += max(0, shown - arrived) * 1000
+                self.probe?.presented(sequence: sequence, at: shown)
             }
             if let address = options.string("input-host") {
                 let client = try InputClient(address: address)
@@ -117,6 +121,7 @@ final class ViewerDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 let probe = Probe(interval: interval)
                 probe.send = { [weak self] event in self?.view?.onInput?(event) }
                 probe.ready = { [weak self] in self?.input?.isReady ?? false }
+                probe.snapshotDirectory = options.string("snapshot-dir")
                 probe.start()
                 self.probe = probe
             }
@@ -145,8 +150,8 @@ final class ViewerDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func report() {
         let elapsed = monotonic() - started
         log(String(
-            format: "viewer-stats decoded=%d presented=%d dropped=%d kbps=%.0f decode_ms=%.2f present_ms=%.2f rejected=%d failures=%d hw_decode=%@ size=%dx%d elapsed=%.1f",
-            decoded, presents, view?.dropped ?? 0, Double(supervisor?.receivedBytes ?? 0) * 8 / 1000 / elapsed,
+            format: "viewer-stats decoded=%d presented=%d dropped=%d unpresented=%d nodrawable=%d kbps=%.0f decode_ms=%.2f present_ms=%.2f rejected=%d failures=%d hw_decode=%@ size=%dx%d elapsed=%.1f",
+            decoded, presents, view?.dropped ?? 0, view?.unpresented ?? 0, view?.noDrawable ?? 0, Double(supervisor?.receivedBytes ?? 0) * 8 / 1000 / elapsed,
             decoded > 0 ? decodeMs / Double(decoded) : 0, presents > 0 ? presentMs / Double(presents) : 0,
             decoder.rejected, decoder.failures, decoder.hardware ? "yes" : "no", decoder.width, decoder.height, elapsed
         ))

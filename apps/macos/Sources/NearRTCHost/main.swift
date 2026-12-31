@@ -59,6 +59,7 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         if !synthetic, options.string("probe-window") != "never" {
             probe = makeProbeWindow(animate: options.flags.contains("animate"))
         }
+        let probeView = probe?.contentView as? ProbeView
         do {
             let supervisor = try Supervisor(
                 python: settings.python,
@@ -80,7 +81,9 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
                 if key { self.keys += 1 }
             }
             input.virtualClicks = synthetic
-            input.onVirtualClick = { [weak self] in self?.encoder.synthetic?.click() }
+            input.onVirtualClick = synthetic
+                ? { [weak self] in self?.encoder.synthetic?.click() }
+                : { DispatchQueue.main.async { probeView?.flip() } }
             try input.start(port: UInt16(options.int("input-port", 45790)))
             let width = options.int("width", 1920), fps = options.int("fps", 30), kbps = options.int("kbps", 8000)
             if synthetic {
@@ -110,12 +113,13 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         stats = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
-            log(String(format: "host-stats frames=%d keys=%d kbps=%.0f sent=%d skipped=%d encdropped=%d injected=%d encoder=%@",
-                       self.frames, self.keys, Double(self.bytes) * 8 / 1000 / 2, self.supervisor?.sentFrames ?? 0, self.encoder.skipped, self.encoder.encoderDrops,
+            log(String(format: "host-stats frames=%d keys=%d kbps=%.0f sent=%d drawn=%d silent=%d skipped=%d encdropped=%d injected=%d encoder=%@",
+                       self.frames, self.keys, Double(self.bytes) * 8 / 1000 / 2, self.supervisor?.sentFrames ?? 0, self.encoder.synthetic?.drawn ?? 0, self.encoder.silent, self.encoder.skipped, self.encoder.encoderDrops,
                        self.input.injected, self.encoder.hardware ? "hardware" : "software"))
             self.frames = 0
             self.bytes = 0
             self.keys = 0
+            self.encoder.resetCounters()
         }
         if let text = options.string("run-seconds"), let seconds = Double(text) {
             limit = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in exit(0) }

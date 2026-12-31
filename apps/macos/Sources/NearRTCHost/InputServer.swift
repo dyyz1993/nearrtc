@@ -55,11 +55,12 @@ final class InputServer {
     }
 
     private func inject(_ event: InputEvent) {
-        if virtualClicks {
+        if virtualClicks || !trusted {
+            // Nothing is posted: a left button down goes to `onVirtualClick`
+            // (the synthetic source, or the probe window flipped in process).
             if event.kind == .button, event.button == 0, event.down != 0 { onVirtualClick?() }
             return
         }
-        guard trusted else { return }
         let (width, height) = screenSize()
         let point = CGPoint(x: CGFloat(event.x) * CGFloat(width), y: CGFloat(event.y) * CGFloat(height))
         var posted: CGEvent?

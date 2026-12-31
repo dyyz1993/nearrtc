@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 
 /// Byte layouts shared by the host and the viewer.
 public enum Wire {
@@ -156,6 +157,8 @@ public func log(_ text: String) {
     LogSink.handle?.write(line)
 }
 
-/// Seconds since boot on the mach clock: the same time base Metal reports
+/// Seconds on Core Animation's media clock: the time base Metal reports
 /// `presentedTime` in, so send-to-present differences need no clock fitting.
-public func monotonic() -> Double { ProcessInfo.processInfo.systemUptime }
+/// (`ProcessInfo.systemUptime` is a different clock: on the lab Mac it ran
+/// 21 hours ahead of `presentedTime`.)
+public func monotonic() -> Double { CACurrentMediaTime() }

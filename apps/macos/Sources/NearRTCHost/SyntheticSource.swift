@@ -16,6 +16,7 @@ final class SyntheticSource {
     private let height: Int
     private var count: Int64 = 0
     private var bright = false
+    private(set) var drawn = 0
 
     init(width: Int, height: Int) throws {
         self.width = width
@@ -44,6 +45,8 @@ final class SyntheticSource {
         timer = nil
     }
 
+    func resetCounters() { drawn = 0 }
+
     /// The viewer clicked: the probe block flips on the next frame.
     func click() {
         queue.async { [self] in bright.toggle() }
@@ -64,6 +67,7 @@ final class SyntheticSource {
                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
               ) else { return }
         count += 1
+        drawn += 1
         let w = CGFloat(width), h = CGFloat(height)
         context.setFillColor(bright ? CGColor(gray: 1, alpha: 1) : CGColor(gray: 0, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: w, height: h))

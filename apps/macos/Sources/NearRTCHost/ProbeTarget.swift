@@ -26,7 +26,11 @@ final class ProbeView: NSView {
 
     override var isFlipped: Bool { true }
 
-    override func mouseDown(with event: NSEvent) {
+    override func mouseDown(with event: NSEvent) { flip() }
+
+    /// What a click inside the window does; also called directly for the
+    /// viewer's click when the process has no Accessibility to post events.
+    func flip() {
         count += 1
         bright.toggle()
         needsDisplay = true
@@ -60,7 +64,9 @@ final class ProbeView: NSView {
 /// the surround an eighth of the short side from the centre, so the window has
 /// to reach past that in the captured frame at any scale.
 func makeProbeWindow(animate: Bool) -> NSWindow {
-    let screen = NSScreen.main?.frame.size ?? NSSize(width: 1920, height: 1080)
+    // The full display frame, not the visible area: the capture covers the
+    // menu bar and the Dock too, and the probe samples from the display centre.
+    let screen = NSScreen.screens.first?.frame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
     let side = min(screen.width, screen.height) * 0.4
     let view = ProbeView(frame: NSRect(x: 0, y: 0, width: side, height: side))
     view.animate = animate
@@ -68,8 +74,9 @@ func makeProbeWindow(animate: Bool) -> NSWindow {
     window.title = "NearRTC probe target"
     window.contentView = view
     window.level = .floating
-    window.center()
+    window.setFrameOrigin(NSPoint(x: screen.midX - window.frame.width / 2, y: screen.midY - window.frame.height / 2))
     window.isReleasedWhenClosed = false
     window.orderFrontRegardless()
+    log("probe-window frame=\(window.frame) screens=\(NSScreen.screens.map { "\($0.frame)" }) scale=\(window.backingScaleFactor)")
     return window
 }
