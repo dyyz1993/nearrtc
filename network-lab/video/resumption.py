@@ -695,6 +695,10 @@ async def main():
             if shape:
                 endpoint.forwarder = Forwarder(shape, endpoint.local)
                 forwarder_at = await endpoint.forwarder.bind()
+                # The viewer is told to return to the forwarder: a report that
+                # reaches the worker from any other address moves the worker's
+                # peer there (path validation) and the media would skip the shaper.
+                endpoint.advertised = lambda: endpoint.forwarder.address
                 endpoint.event(f"shaper {shape} forwarder {display(forwarder_at)}")
 
             def shaper_stats():

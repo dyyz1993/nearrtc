@@ -270,7 +270,9 @@ class RecordLoopbackTests(unittest.IsolatedAsyncioTestCase):
                 reported = (await sender.stderr.read()).decode() if shaped else ""
             if shaped:
                 self.assertIn("shaper delay=10,loss=0", reported)
-                self.assertIn("shaper-stats", reported)
+                stats = next((line for line in reported.splitlines() if line.startswith("shaper-stats ")), "")
+                # The datagrams really went through it (the worker's peer never migrated).
+                self.assertRegex(stats, r'"host_to_viewer": \{"in": [1-9]\d*')
             first = index_of(received[0])
             self.assertTrue(received[0][0])
             self.assertGreaterEqual(len(received), 200)
