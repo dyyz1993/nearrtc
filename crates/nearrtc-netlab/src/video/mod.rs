@@ -122,4 +122,4 @@ pub mod receive;
 pub mod send;
 
 pub use path::Path;
-pub use receive::{Events, Receiver};
+pub use receive::{receive, Events, Receiver};
