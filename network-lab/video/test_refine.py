@@ -134,9 +134,9 @@ class BudgetTests(unittest.TestCase):
         self.now = 0.0
         self.ctl = Budget(8000, clock=lambda: self.now)
 
-    def feed(self, frames=10):
+    def feed(self, frames=10, length=5000):
         for _ in range(frames):
-            self.ctl.sent()
+            self.ctl.sent(length)
 
     def report(self, ms, total, age, sample, seconds=0.04):
         self.now += seconds
@@ -216,3 +216,20 @@ class BudgetTests(unittest.TestCase):
         for bad in (299, 50001):
             with self.assertRaises(ValueError):
                 Budget(bad)
+
+    def test_one_keyframes_worth_of_serialization_is_not_a_backlog(self):
+        # 2 Mbit/s link: a 60 KB keyframe takes 240 ms through it, and the
+        # frames behind it age by as much without anything being wrong.
+        self.feed()
+        self.report(50, 1000, 0.05, 2000)
+        self.assertEqual(self.ctl.target, 1400)
+        self.feed(1, length=60_000)
+        self.assertEqual(self.report(90, 2000, 0.3, 2000), None)
+        self.assertEqual(self.report(130, 3000, 0.33, 2000), None)
+        self.assertEqual(self.report(170, 4000, 0.4, 2000), 700)
+        # The allowance follows the frames: two seconds without a big one and
+        # a 300 ms age is past the floor by 250 ms again.
+        self.now += 2.0
+        self.feed()
+        self.assertEqual(self.report(210, 5000, 0.05, 2000), 876)
+        self.assertEqual(self.report(250, 6000, 0.3, 2000), 438)

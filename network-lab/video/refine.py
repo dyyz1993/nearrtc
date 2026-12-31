@@ -230,7 +230,8 @@ class Budget:
     faster than the link drains (the worker paces at twice it, so they do), so
     it bounds the target. A backlog on the way shows as the acknowledged frame
     ageing while we keep sending; a still screen ages too, but sends almost
-    nothing, so only an active sender's age counts. Additive increase,
+    nothing, so only an active sender's age counts, and one keyframe's worth
+    of serialization on the link is not a backlog. Additive increase,
     multiplicative decrease, as everywhere.
     """
 
@@ -247,6 +248,7 @@ class Budget:
         self.floor = math.inf
         self.previous = None
         self.recent = deque()
+        self.units = deque()
         self.last_cut = -math.inf
         self.last_raise = clock()
         self.reason = "start"
@@ -254,12 +256,15 @@ class Budget:
     def report(self, ms, total, age, sample=0):
         self.feedback.put((ms, total, age, sample, self.clock()))
 
-    def sent(self):
+    def sent(self, length):
         """Every access unit handed to the transport."""
         now = self.clock()
         self.recent.append(now)
         while self.recent and self.recent[0] < now - 1.0:
             self.recent.popleft()
+        self.units.append((now, length))
+        while self.units and self.units[0][0] < now - 2.0:
+            self.units.popleft()
 
     def bound(self):
         return self.max_kbps if self.capacity is None else int(self.capacity * self.share)
@@ -274,6 +279,8 @@ class Budget:
                 break
             while self.recent and self.recent[0] < now - 1.0:
                 self.recent.popleft()
+            while self.units and self.units[0][0] < now - 2.0:
+                self.units.popleft()
             if self.previous is not None:
                 stamp, amount = self.previous
                 if total < amount or ms < stamp:
@@ -284,8 +291,11 @@ class Budget:
             self.floor = min(self.floor, age)
             if sample:
                 self.capacity = max(150, min(sample, 12000))
+            # The largest frame of the last two seconds (a keyframe) takes
+            # its serialization time through the link on its own.
+            backlog = 0.1 + (max((length for _, length in self.units), default=0) * 8 / (self.capacity * 1000) if self.capacity else 0.0)
             if (
-                age - self.floor > 0.1
+                age - self.floor > backlog
                 and len(self.recent) >= 8
                 and now - self.last_cut > 0.3
                 and self.target > self.min_kbps

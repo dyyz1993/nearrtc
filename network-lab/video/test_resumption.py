@@ -176,11 +176,10 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
             await stream_records(Fake(), source, io.BytesIO(), asyncio.Event(), worker)
 
 
-@unittest.skipUnless(BINARY.exists(), "release worker not built")
 class SentHookTests(unittest.IsolatedAsyncioTestCase):
     async def test_each_access_unit_handed_to_the_worker_reaches_the_controller(self):
         sent = []
-        tx = Endpoint(b"", None, True, None, protect="replay", on_sent=lambda: sent.append(1))
+        tx = Endpoint(b"", None, True, None, protect="replay", on_sent=sent.append)
         tx.ready.set()
         tx.num = 0
         tx.cipher = AESGCM(bytes(32))
@@ -201,12 +200,13 @@ class SentHookTests(unittest.IsolatedAsyncioTestCase):
         tx.proc = SimpleNamespace(stdin=Pipe(), returncode=None)
         self.assertTrue(await tx.send(0, True, b"\x00\x00\x00\x01key"))
         self.assertTrue(await tx.send(1, False, b"\x00\x00\x00\x01delta"))
-        self.assertEqual(sent, [1, 1])
+        # The encrypted unit's size (nonce, tag, header, payload), no framing bits.
+        self.assertEqual(sent, [12 + 16 + HEADER.size + 7, 12 + 16 + HEADER.size + 9])
         # 4-byte length, nonce, tag, header, payload.
         self.assertEqual(tx.proc.stdin.written, [4 + 12 + 16 + HEADER.size + 7, 4 + 12 + 16 + HEADER.size + 9])
         tx.proc = SimpleNamespace(stdin=Pipe(fail=True), returncode=None)
         self.assertFalse(await tx.send(2, False, b"\x00\x00\x00\x01delta"))
-        self.assertEqual(sent, [1, 1])
+        self.assertEqual(len(sent), 2)
 
 
     async def test_worker_gets_report_and_pace_from_the_endpoint(self):
@@ -254,6 +254,7 @@ class SentHookTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen[1]["NEARRTC_PACE"], "1")
 
 
+@unittest.skipUnless(BINARY.exists(), "release worker not built")
 class RecordLoopbackTests(unittest.IsolatedAsyncioTestCase):
     async def test_records_cross_the_real_transport(self):
         """Opaque access units in app records: every frame after the first IDR

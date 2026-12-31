@@ -434,7 +434,7 @@ class Endpoint:
             proc.stdin.write(struct.pack("!I", length) + body)
             await proc.stdin.drain()
             if self.on_sent:
-                self.on_sent()
+                self.on_sent(len(body))
         except (BrokenPipeError, ConnectionResetError):
             return False
         if self.proc is not proc:
