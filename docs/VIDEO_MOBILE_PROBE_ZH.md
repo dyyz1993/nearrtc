@@ -1,25 +1,27 @@
-# NearRTC 视频：手机探针观看端——同一套 Rust 接收端跑进安卓和 iOS（第一轮：iOS 模拟器通、安卓包就绪待平板）
+# NearRTC 视频：手机探针观看端——同一套 Rust 接收端跑进安卓和 iOS（第二轮：红米真机量到了，并抓到一个让安卓多等 130 ms 的流头问题）
 
-**给谁看**：要知道「NearRTC 在手机上到底有多快」这件事现在走到哪、哪些数能信、哪些还不能信的人。读完知道三件事：传输库怎么进了手机（§2）；iOS 模拟器上端到端跑通了、但那个数不是手机性能（§3）；安卓探针 App 已装到华为平板、只差平板在线就能量（§4）；要拿到真能封板的手机数据还差什么（§6）。
+**给谁看**：要知道「NearRTC 在手机上到底有多快」这件事现在走到哪、哪些数能信、哪些还不能信的人。读完知道四件事：传输库怎么进了手机（§2）；安卓真机（红米 Note 7）上点击→上屏中位 **104 ms**，拆开看传输只占 38 ms、剩下是手机解码和上屏，其中 130 ms 是流的 SPS 少了一句声明、安卓解码器按规范多等了 4 帧——发送侧补上就好了（§4）；iOS 模拟器通了但那个数不是 iPhone 性能（§3）；离「能封板的手机数据」还差什么（§6）。
 
 ## 1. 一句话
 
-**Mac 观看端用的那套 Rust 接收端（认证 UDP、分片、FEC、重放、按序交付）现在原样跑进了手机进程**——安卓（JNI）和 iOS（C 接口）各一个极简「探针观看端」，解码上屏后跑和 Mac 一模一样的点击探针。iOS 模拟器上已端到端跑通（60 次点击，漏配 0）；安卓 App 已编出、装上华为平板，但平板休眠后掉线，**本轮没量到安卓的数**。**模拟器上的 75 ms 不是 iPhone 的性能**，理由见 §3。
+**Mac 观看端用的那套 Rust 接收端现在原样跑进了手机进程**（安卓 JNI、iOS C 接口），解码上屏后跑和 Mac 一模一样的点击探针。**安卓真机（红米 Note 7，Android 10）实测：点击→上屏中位 104–106 ms、p95 125–128 ms、54 次点击漏 0（两场）**；拆开是「离开传输 38–42 ms + 解码 57–59 ms + 上屏采样 7 ms」。途中抓到并修掉两件事：① 我自己的探针 App 在这台不给渲染回执的手机上每帧傻等 50 ms，把数字做成了 2.6 秒；② **Mac 宿主（VideoToolbox）发出来的 H.264 流 SPS 里没有 VUI bitstream_restriction，安卓硬解按规范缓冲 4 帧（≈130 ms）**——监督进程在加密前现在会补上（Mac/Windows 宿主共用这条路），红米上实测 204 → 106 ms。**模拟器上的 75 ms 不是 iPhone 的性能**（§3）；苹果自家解码器不等这个缓冲，所以这个问题只在安卓端出现。
 
 ## 2. 做了什么
 
 | 层 | 之前 | 现在 |
 |---|---|---|
-| 传输 worker `neartc-video` | 收流路径全在二进制里，stdout 写帧、stdin 读 hold | 收流路径抽成库 `nearrtc_netlab::video`（`crates/nearrtc-netlab/src/video/`）；二进制只剩 argv ↔ stdio 的接线，`cargo test --workspace` 227+65+34 全绿，行为不变 |
-| 观看端监督进程（Python） | 目录配对（HMAC 挑战）、起 worker、解密、关键帧门、hold 回写、200 ms 轮询换会话 | 移植成 Rust crate `nearrtc-probe`：`pairing` / `record` / `supervisor` 三个模块；测试向量由 Python `hmac` 与 `cryptography` 生成；一个进程内模拟目录的单测盯着配对交换 |
-| 安卓 App | 无 | `apps/android`：Java，MediaCodec 解码直接上 SurfaceView，每帧等 MediaCodec 的渲染回执后用 PixelCopy 读探针patch 的亮度，`Probe` 是 `Probe.swift` 的逐行移植（同样的 `id mod 10` 配对、同样的最近秩百分位）；**不用 Gradle**：`javac → d8 → aapt2 → zipalign → apksigner` |
+| 传输 worker `neartc-video` | 收流路径全在二进制里，stdout 写帧、stdin 读 hold | 收流路径抽成库 `nearrtc_netlab::video`（`crates/nearrtc-netlab/src/video/`）；二进制只剩 argv ↔ stdio 的接线，`cargo test --workspace` 全绿，行为不变 |
+| 发送端 SPS | 监督进程原样加密、转发 VideoToolbox 的 SPS（无 VUI） | `network-lab/video/sps.py`：按位解析 SPS，补 VUI bitstream_restriction（`num_reorder_frames=0`、`max_dec_frame_buffering=1`）；已有 VUI 或带 scaling matrix 的 SPS 不动；`resumption.py send()` 在**加密前**对关键帧调用（worker 只见密文，改在那里没用——场 10 实测）；7 个单测进 CI 的 lab-python，其中一个向量就是红米上抓到的那条 SPS |
+| 观看端监督进程（Python） | 目录配对（HMAC 挑战）、起 worker、解密、关键帧门、hold 回写、200 ms 轮询换会话 | 移植成 Rust crate `nearrtc-probe`：`pairing` / `record` / `supervisor`；测试向量由 Python `hmac` 与 `cryptography` 生成；一个进程内模拟目录的单测盯着配对交换 |
+| 安卓 App | 无 | `apps/android`：Java，MediaCodec 解码直接上 SurfaceView，PixelCopy 异步读探针 patch 的亮度（**不挡解码线程**），`Probe` 是 `Probe.swift` 的逐行移植，另外多记两个时间戳（离开传输、解码完成）把一次点击拆成三段；**不用 Gradle**：`javac → d8 → aapt2 → zipalign → apksigner` |
 | iOS App | 无 | `apps/ios/NearRTCProbe`：直接复用 Mac 观看端的 `Decoder.swift` / `Probe.swift` / `InputClient.swift` / `Wires.swift`，`FrameView` 换成 UIView + CAMetalLayer；Rust 以静态库链进去；不用 Xcode 工程，`swiftc` 直接对 SDK 编 |
 | 宿主 | 云 Mac 之间跑 | 合成画面源（`--source synthetic`，CoreGraphics 画帧 + 硬件编码）在本机就能起，不要屏幕录制和辅助功能权限 |
 
-两处平台差异要记住：
+三处平台差异要记住：
 
-- **iOS 的 `CAMetalDrawable` 没有 `addPresentedHandler`，也没有 `presentedTime`**。呈现时刻取 `present()` 之后第一个 display-link 节拍，和真实上屏差在一个刷新周期以内；模拟器上这是唯一能拿到的时刻。
-- **安卓的呈现时刻**取 MediaCodec `OnFrameRenderedListener` 的时间戳，设备不给就退到 PixelCopy 完成时刻（HUD 里分开计数）。
+- **iOS 的 `CAMetalDrawable` 没有 `addPresentedHandler`，也没有 `presentedTime`**。呈现时刻取 `present()` 之后第一个 display-link 节拍，和真实上屏差在一个刷新周期以内。
+- **安卓的呈现时刻**：MediaCodec 的 `OnFrameRenderedListener` 时间戳优先；**红米 Note 7（Android 10）一次都不给**（9 场 0 次），这时取 PixelCopy 完成时刻——它读的是合成器正在显示的内容，比真实上屏晚一个刷新周期以内。HUD 里分开计数。
+- **安卓硬解会按 SPS 的声明缓冲帧**：没有 VUI bitstream_restriction 时，H.264 规范允许解码器缓冲到 DPB 容量（1080p Level 4.0 是 4 帧）再出帧。Apple 的编码器不写这段、Apple 的解码器不等；高通/安卓的解码器等。所以这是「Mac 宿主 → 安卓观看端」这条组合特有的 130 ms，修在发送端一次解决（§4）。
 
 ## 3. iOS 模拟器：通了，但数不能当手机性能
 
@@ -34,49 +36,75 @@
 
 **结论**：这是「手机端能收、能解、能上屏、探针能配对」的功能证明，不是性能数。真 iPhone 的数要真机（签名另议）。
 
-- 录屏（53 s，模拟器画面，合成画面源）：https://oss.docker.19930810.xyz:8443/7eeb6c8105937ef8b07d04fb8cbab0c7/nearrtc/mobile-probe-2027-01-01/683cffc8.mp4
-- 截图（白底黑块 + 橙色扫条 = 合成画面的一帧，信箱式铺满）：https://oss.docker.19930810.xyz:8443/7eeb6c8105937ef8b07d04fb8cbab0c7/nearrtc/mobile-probe-2027-01-01/c01d7ed9.png
+- 录屏（53 s，模拟器画面，合成画面源）：https://oss.docker.19930810.xyz:8443/7eeb6c8105937ef8b07d04fb8cbab0c7/nearrtc/mobile-probe-2026-01-01/683cffc8.mp4
+- 截图（白底黑块 + 橙色扫条 = 合成画面的一帧，信箱式铺满）：https://oss.docker.19930810.xyz:8443/7eeb6c8105937ef8b07d04fb8cbab0c7/nearrtc/mobile-probe-2026-01-01/c01d7ed9.png
 
-## 4. 安卓：包就绪，等平板在线
+## 4. 安卓真机：红米 Note 7（Android 10，MIUI 11，骁龙 660）
 
-| 项 | 状态 |
-|---|---|
-| `libnearrtc_probe.so`（aarch64，含 JNI） | nearrtc-1 用 NDK 27.1 交叉编译，1.09 MB |
-| `nearrtc-probe-debug.apk` | 435 KB，debug 签名（证书 SHA-256 `ee07a707…56a4d`），`minSdk 24 / target 34`，已装到华为平板（DBY2-W00，EMUI 14） |
-| 配置与密钥 | 已推进沙盒 `files/probe.properties`（目录 192.168.0.4:45780、本地 0.0.0.0:45781、输入 192.168.0.4:45790、1920×1080、0.7 s）和 `files/pair.key`（mode 600，不经命令行） |
-| 本机宿主 | 合成画面源 1080p30 硬编（`encoder=hardware`，`enc_ms=14`）+ 目录，都在跑 |
-| 阻塞 | **平板休眠后 WiFi 断，adb / ping 都不通**；要人唤醒并解锁。一条命令即可跑：`~/Project/temporary/nearrtc-mobile-local/android-run.sh <out> 40`（scrcpy 录屏 + logcat + 样本重算） |
+条件：宿主和目录在本机 Mac（合成画面 1920×1080、30 fps、硬件编码），红米走家里 WiFi，点击间隔 0.7 s，每场 40 s，n=54。华为平板（DBY2-W00，EMUI 14）装了同一包，但用户在用、没量。
+
+**怎么读这张表**：`ms` 是点击→上屏（和 Mac 观看端同一个口径）；`arr` 是点击→这帧离开传输层（NearRTC 交到 App 手里）；`dec` 是点击→解码器吐出这帧；三个数都在手机自己的时钟上，差值就是每一段花的时间。
+
+| 场 | 改了什么 | 中位 ms | p95 | 最小 / 最大 | 漏配 | 离开传输 | 解码 | 上屏采样 | 备注 |
+|---|---|---|---|---|---|---|---|---|---|
+| 2 | 格式修对（AVCC→AnnexB），采样还挡着解码 | 2623 | 2957 | 2344 / 2979 | 27 / 51 | — | — | — | **作废**：440 帧全部「没有渲染回执」，每帧傻等 50 ms，消费 15 fps 追不上 30 fps，积压 2.6 s、`dropped 14`。是测量代码的瓶颈，不是传输 |
+| 3 | 采样改异步，不挡解码 | 220.0 | 240.7 | 140.6 / 259.1 | 1 | — | — | — | 855 shown / 847 copies / 0 dropped，管线不再堆 |
+| 4 | + 离开传输时间戳 | 212.5 | 243.0 | 120.6 / 252.7 | 0 | 41.2 | 171（解码+上屏合计） | | |
+| 5 | + 解码完成时间戳 | 215.2 | 250.4 | — / 297.4 | 0 | 41.0 | 168 | 6 | |
+| 6 | 解码器低延迟开关（operating-rate 给到 Short.MAX_VALUE） | — | — | — | — | — | — | — | 解码器拒绝配置（`OMX.qcom.video.decoder.avc` err 0x80001000），没有画面；改成阶梯尝试后不再发生 |
+| 7 | 低延迟开关被接受（qti-low-latency + priority + operating-rate 60） | 215.7 | 231.8 | 150.6 / 239.6 | 0 | 42.4 | 163 | 10 | **没用**：解码段纹丝不动 |
+| 8 | + 解码线程取帧等 15 ms（`drainwait=15`） | 204.4 | 226.0 | 144.9 / 233.8 | 0 | 36.8 | 160 | 8 | 省了约 10 ms：解码器刚吐出的帧不用等到下一帧才被取走 |
+| 9 | + App 侧把 SPS 补上 bitstream_restriction（`spsvui=true`，验证假设） | **104.4** | **125.2** | **68.6 / 142.5** | 0 | 38.4 | **59** | 7 | 解码段 160 → 59 ms，就是 4 帧的等待没了 |
+| 10 | 把改写做进 Rust worker 的 `send()` | 202.0 | 227.1 | 157.9 / 250.1 | 0 | 39.5 | 156 | 7 | **放错层**：监督进程在加密之后才把记录交给 worker，worker 只见密文，SPS 改写形同虚设；撤回 |
+| 11 | **发送侧**：监督进程 `resumption.py send()` 加密前补 SPS（`sps.py`），App 侧重写关掉 | **105.7** | **127.5** | **80.2 / 135.2** | 0 | 41.9 | **57** | 7 | 和场 9 一致；红米收到的 SPS 14 字节带 bitstream_restriction；Mac 观看端用 VideoToolbox 硬解同一流 264/264 帧 0 失败 |
+
+**结论（实测）**：
+1. 这台 2019 年的手机上，NearRTC 传输（含 Mac 宿主合成、编码、WiFi、手机上的 Rust 接收端）**中位 38 ms**，和 Mac 观看端同机整体（48–62 ms，含解码上屏）是一个量级；点击→上屏的大头在手机自己的解码和上屏。
+2. 解码段的 160 ms 里，**130 ms 是流的 SPS 没有 VUI bitstream_restriction 造成的**（H.264 规范允许解码器在无声明时按 DPB 容量缓冲，1080p Level 4.0 = 4 帧 = 133 ms @30fps；补上声明后实测少 100 ms）。高通解码器的低延迟开关对此无效。**修复在监督进程 `resumption.py send()`（加密前，`sps.py`）**，Mac/Windows 宿主共用，所有观看端都受益；红米上靠发送侧复测（场 11）和 App 侧改写（场 9）结果一致；Mac 观看端用 VideoToolbox 硬解同一条流 264/264 帧、0 失败（本机实测，VideoToolbox 对这段声明不敏感）。
+3. 剩下的 ~59 ms 解码 + ~7 ms 上屏采样是这台手机的本底（2 帧左右），和 iOS 模拟器那次的 ~75 ms 是不同口径，不能互相替代。
+4. 上屏时刻的量法：这台手机不给 MediaCodec 渲染回执，用 PixelCopy 完成时刻代替，比真实上屏晚一个刷新周期以内（60 Hz 下 ≤17 ms）；所以 104 ms 若有偏差是**偏保守**（真实值可能更小）。
+
+**录屏 / 截图**（scrcpy 录红米屏幕；HUD 在底部，黑底白块 / 白底黑块是合成画面的两种状态，橙色是探针翻转块）：
+- 场 11 录屏（发送侧修复，60 s）：https://oss.docker.19930810.xyz:8443/7eeb6c8105937ef8b07d04fb8cbab0c7/nearrtc/mobile-probe-2026-01-01/8ddc8d16.mp4
+- 场 11 截图（30 s 处的 HUD：`0 with a render stamp`、`0 sps rewritten`、`delivered 767 / dropped 0`）：https://oss.docker.19930810.xyz:8443/7eeb6c8105937ef8b07d04fb8cbab0c7/nearrtc/mobile-probe-2026-01-01/85a470a0.png
+
+**中途踩到、已修的坑**（都记在项目账本）：红米不给渲染回执（上面）；MIUI 对新包弹「USB 安装提示」要用 `miui-adb-install.sh`；push 进沙盒的配对密钥带了换行（65 字节）导致一直配不上对，Config 现在会 trim；`adb logcat -c` 走 WiFi 会卡，每次 adb 都套了超时；manifest 的 `screenOrientation="landscape"` 在这台 MIUI 上不生效（画面竖屏，SurfaceView 1075×605 居中）——探针读的是 SurfaceView 自己的缓冲，不影响数字。
 
 ## 5. 和 Mac 观看端怎么对
 
 同一宿主、同一探针逻辑、同一百分位算法，差的只是解码/上屏那一层：
 
-| 端 | 解码 | 上屏 | 呈现时刻 | 同机中位 / p95 |
-|---|---|---|---|---|
-| Mac 观看端（第四轮，真实采集，latest 臂，1% 丢包 10 场） | VideoToolbox 硬解 | Metal → CAMetalLayer | `drawable.presentedTime`（虚拟机上回退回调时刻） | 48.3–61.9 / 85.9–187.7 ms |
-| iOS 模拟器（本轮，合成画面，虚拟机 6–17 fps） | VideoToolbox 软解 | Metal → CAMetalLayer | display-link 节拍 | 75.1 / 175.8 ms（n=60） |
-| 安卓华为平板（待量） | MediaCodec | SurfaceView | `onFrameRendered` 回执 | — |
+| 端 | 解码 | 上屏 | 呈现时刻 | 条件 | 中位 / p95 |
+|---|---|---|---|---|---|
+| Mac 观看端（第四轮，真实采集，latest 臂，1% 丢包 10 场） | VideoToolbox 硬解 | Metal → CAMetalLayer | `drawable.presentedTime`（虚拟机上回退回调时刻） | 同机 | 48.3–61.9 / 85.9–187.7 ms |
+| iOS 模拟器（合成画面，虚拟机 6–17 fps） | VideoToolbox 软解 | Metal → CAMetalLayer | display-link 节拍 | 同机（虚拟机） | 75.1 / 175.8 ms（n=60） |
+| 安卓红米 Note 7（本轮，合成画面，WiFi） | MediaCodec 硬解（高通 OMX） | SurfaceView | PixelCopy 完成时刻（设备不给渲染回执） | 跨机、WiFi | SPS 修复前 204–216 / 226–250 ms（4 场）；**修复后 104.4 / 125.2 与 105.7 / 127.5 ms**（场 9、11，n=54） |
 
 要可比还得把宿主条件对齐（真实采集 vs 合成画面、帧率、臂）；本轮只对齐了探针和画面尺寸。
 
 ## 6. 离「手机上的数能信」还差什么
 
-1. **安卓真机跑一场**（平板解锁即可）：中位 / p95 / 漏配，加 HUD 里的 `unrendered`（华为给不给渲染回执）和 `copy failures`。
-2. **iOS 真机**：要用固定签名身份装到 iPhone（见 `~/.agents/docs/ios-dev-account.md`），模拟器的软解和虚拟机 GPU 都不能代表手机。
-3. **宿主条件对齐**：用和 Mac 第四轮同样的真实采集 + 臂（latest）跑手机，表 5 才是同一张表。
-4. 2 Mbps 限速场（`--shape`）在手机上各跑一组，看完整率。
+1. **宿主条件对齐**：用和 Mac 第四轮同样的真实采集 + 臂（latest）跑红米，表 5 才是同一张表；本轮是合成画面（静止画面 + 翻转块，码率极低，`kbps≈29`），不考验传输。
+2. **2 Mbps 限速场**（`--shape`）在手机上各跑一组，看完整率。
+3. **iOS 真机**：要用固定签名身份装到 iPhone（见 `~/.agents/docs/ios-dev-account.md`），模拟器的软解和虚拟机 GPU 都不能代表手机。苹果解码器不等 SPS 的缓冲声明（本机 VideoToolbox 实测通过），预期不会碰到安卓这 130 ms，但要实测。
+4. 华为平板（EMUI 14，麒麟）同一包可以再量一组，看另一家安卓解码器是否同样吃这个 SPS 声明。
+5. 真机上的上屏时刻仍是 PixelCopy 完成时刻（设备不给渲染回执），比真实上屏晚一个刷新周期以内；要更准得换一台给回执的设备（Mi 8 待试）。
 
 ## 7. 怎么跑
 
 ```bash
 # Rust 库 + 手机端 crate（Linux / macOS 均可）
-cargo test --workspace --manifest-path crates/Cargo.toml
+cargo test --manifest-path crates/Cargo.toml --workspace --locked
+# 监督进程的纯标准库部分，含 SPS 改写的向量测试（CI 的 lab-python 跑的就是这一行）
+cd network-lab/video && python -B -m unittest test_bench_shaper test_bench_merge test_bench_channel test_refine test_sps
 # 安卓 APK（需要 JDK、Android SDK build-tools/platform、NDK；不用 Gradle）
 SDK=~/Android/Sdk apps/android/build.sh apps/android/build
+# 只改了 Java 时复用上次的 .so，几秒出包
+LIB=/path/libnearrtc_probe.so apps/android/build.sh apps/android/build
 # iOS 模拟器包（需要 rustup 的 aarch64-apple-ios-sim 和 Xcode）
 apps/ios/NearRTCProbe/build.sh apps/ios/NearRTCProbe/build sim
 # iOS 模拟器对同机合成宿主跑一场（目录、宿主、录屏、日志都由脚本起停）
 OUT=/tmp/nearrtc-mobile/ios SECONDS=40 apps/ios/NearRTCProbe/run-sim.sh
 ```
 
-配对密钥只走文件（安卓 `files/pair.key`、iOS `Documents/probe.json`、宿主 `--key-file`、目录 `NEARRTC_PAIR_KEY`），不上命令行。
+安卓探针的 `files/probe.properties`：`directory`、`local`、`input`、`width`、`height`、`probe`（点击间隔秒）、`lowlatency`（解码器低延迟开关，默认 false；红米上接受但无效）、`drainwait`（解码线程取帧等待毫秒，默认 0；15 省约 10 ms）、`spsvui`（App 侧补 SPS 声明，默认 false；发送端已补，留着做对照）。配对密钥只走文件（安卓 `files/pair.key`、iOS `Documents/probe.json`、宿主 `--key-file`、目录 `NEARRTC_PAIR_KEY`），不上命令行。
