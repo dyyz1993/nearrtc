@@ -1,6 +1,7 @@
 """Single-stream desktop policy. All rates are in kbit/s, clocks in seconds."""
 
 import math
+import statistics
 import time
 from collections import deque
 from queue import Empty, SimpleQueue
@@ -228,14 +229,19 @@ class Budget:
     clock, the age of the frame it acknowledged and the rate its latest packet
     train arrived at. That rate is the link's drain rate whenever trains arrive
     faster than the link drains (the worker paces at twice it, so they do), so
-    it bounds the target. A backlog on the way shows as the acknowledged frame
-    ageing while we keep sending; a still screen ages too, but sends almost
-    nothing, so only an active sender's age counts, and one keyframe's worth
-    of serialization on the link is not a backlog. The age also swings with
-    where a report falls between two frames (the receiver reports every 25 to
-    60 ms), so only three reports in a row past the allowance cut. Additive
-    increase, multiplicative decrease, as everywhere.
+    it bounds the target — the median of the last five seconds of samples: a
+    report that lands two packets into a train under-reads the link, a shaper
+    releasing late packets back to back over-reads it, and one sample alone
+    moves nothing. A backlog on the way shows as the acknowledged frame ageing
+    while we keep sending; a still screen ages too, but sends almost nothing,
+    so only an active sender's age counts, and one keyframe's worth of
+    serialization on the link is not a backlog. The age also swings with where
+    a report falls between two frames (the receiver reports every 25 to 60 ms),
+    so only three reports in a row past the allowance cut. Additive increase,
+    multiplicative decrease, as everywhere.
     """
+
+    RATE_WINDOW = 5.0
 
     def __init__(self, max_kbps, *, start_kbps=2500, min_kbps=300, share=0.7, clock=time.monotonic):
         if not 300 <= max_kbps <= 50000:
@@ -247,6 +253,7 @@ class Budget:
         self.feedback = SimpleQueue()
         self.target = min(max_kbps, max(min_kbps, start_kbps))
         self.capacity = None
+        self.rates = deque()  # (time, sample) of the last RATE_WINDOW seconds
         self.floor = math.inf  # lowest age of the last five seconds
         self.previous = None
         self.recent = deque()
@@ -294,6 +301,7 @@ class Budget:
                     self.ages.clear()
                     self.hot = 0
                     self.capacity = None
+                    self.rates.clear()
             self.previous = (ms, total)
             self.last_age, self.last_sample = age, sample
             # The floor is learned while sending only: an idle age says
@@ -306,7 +314,13 @@ class Budget:
                 self.floor = min(a for _, a in self.ages)
             if sample:
                 self.samples += 1
-                self.capacity = max(150, min(sample, 12000))
+                self.rates.append((now, sample))
+                while self.rates and self.rates[0][0] < now - self.RATE_WINDOW:
+                    self.rates.popleft()
+                # The first sample is all there is; after it, three agree before the bound moves.
+                if self.capacity is None or len(self.rates) >= 3:
+                    middle = statistics.median(rate for _, rate in self.rates)
+                    self.capacity = max(150, min(int(middle), 12000))
             # The largest frame of the last two seconds (a keyframe) takes
             # its serialization time through the link on its own.
             backlog = 0.1 + (max((length for _, length in self.units), default=0) * 8 / (self.capacity * 1000) if self.capacity else 0.0)

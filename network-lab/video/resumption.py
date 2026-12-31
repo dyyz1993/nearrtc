@@ -326,10 +326,11 @@ class Endpoint:
             async for line in proc.stderr:
                 if line.startswith(b"ack ") and self.on_report:
                     acks += 1
-                    if self.pace and acks % 40 == 1:
-                        # What the controller is fed, every fortieth report.
-                        self.event("ack-sample " + line.decode().strip())
-                    self.feedback(time.monotonic(), *map(int, line.split()[1:]))
+                    fields = line.split()[1:]
+                    if self.pace and len(fields) == 4 and fields[3] != b"0":
+                        # Every link-rate sample, to read the estimator's noise.
+                        self.event("ack-sample ack " + line.decode().split("ack ", 1)[1].strip())
+                    self.feedback(time.monotonic(), *map(int, fields))
                 elif line.startswith(b"repaired="):
                     self.repaired += int(line.partition(b"=")[2])
                 else:
