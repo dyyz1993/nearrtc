@@ -35,6 +35,8 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     var excludeApp: String?
     /// Drawn frames instead of the screen when started with `startSynthetic`.
     private(set) var synthetic: SyntheticSource?
+    /// Diagnostics: every captured frame and its screen timestamp.
+    var probeSample: ((CVPixelBuffer, CMTime) -> Void)?
 
     private var session: VTCompressionSession?
     private var stream: SCStream?
@@ -238,6 +240,19 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
+    /// The B, G, R mean of one pixel: 0 is black, 1 is white.
+    nonisolated static func luma(_ buffer: CVPixelBuffer, at point: (x: Int, y: Int)) -> Double {
+        guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return -1 }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 0) else { return -1 }
+        let pixels = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0) / 4
+        let width = CVPixelBufferGetWidthOfPlane(buffer, 0), height = CVPixelBufferGetHeightOfPlane(buffer, 0)
+        let x = min(max(0, point.x), width - 1), y = min(max(0, point.y), height - 1)
+        let bytes = base.assumingMemoryBound(to: UInt8.self)
+        let offset = (y * pixels + x) * 4
+        return Double(Int(bytes[offset]) + Int(bytes[offset + 1]) + Int(bytes[offset + 2])) / 765.0
+    }
+
     /// Mean of the B, G, R bytes over a sparse grid: 0 is black, 1 is white.
     nonisolated static func averageLuma(_ buffer: CVPixelBuffer) -> Double {
         guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return -1 }
@@ -263,6 +278,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        if let probeSample { probeSample(pixelBuffer, CMSampleBufferGetPresentationTimeStamp(sampleBuffer)) }
         submit(pixelBuffer, time: CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
     }
 

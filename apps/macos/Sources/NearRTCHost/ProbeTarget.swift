@@ -6,9 +6,14 @@ import NearRTCWires
 /// only has to notice the flip on screen to measure send-to-present time.
 final class ProbeView: NSView {
     private var bright = false
+    private var drawnBright = false
     private var count = 0
     private var tick = 0
     private var timer: Timer?
+    /// Diagnostics (`--diag-capture`): the state after each flip, and when the
+    /// flip reached the screen (the draw that first shows it).
+    var onFlip: ((Bool) -> Void)?
+    var onDraw: ((Int) -> Void)?
     /// Continuous change on screen when true, so the capture has steady motion
     /// to carry instead of only reacting to clicks.
     var animate = false {
@@ -35,9 +40,14 @@ final class ProbeView: NSView {
         bright.toggle()
         needsDisplay = true
         log("probe-toggle {\"n\":\(count),\"bright\":\(bright),\"t\":\(String(format: "%.6f", monotonic()))}")
+        onFlip?(bright)
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        if drawnBright != bright {
+            drawnBright = bright
+            onDraw?(count)
+        }
         (bright ? NSColor.white : NSColor.black).setFill()
         bounds.fill()
         let side = min(bounds.width, bounds.height) * 0.5
