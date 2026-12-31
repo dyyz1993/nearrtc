@@ -39,7 +39,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         configuration.capturesAudio = false
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
-        stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
         self.stream = stream
         try makeSession(kbps: kbps)
@@ -57,16 +57,16 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         try check(status)
         guard let session else { throw Failure("no compression session") }
         try set(session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue)
-        try set(session, kVTCompressionPropertyKey_ProfileLevel, kCVVideoCodecProfileLevel_H264_High_AutoLevel)
+        try set(session, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel)
         try set(session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
         try set(session, kVTCompressionPropertyKey_AverageBitRate, kCFNumberInt(kbps * 1000))
         try set(session, kVTCompressionPropertyKey_MaxKeyFrameInterval, kCFNumberInt(0))
         try set(session, kVTCompressionPropertyKey_MaxFrameDelayCount, kCFNumberInt(1))
         var hardware: CFBoolean?
-        if VTSessionCopyProperty(session, key: kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, allocator: nil, propertyValueOut: &hardware) == noErr {
+        if VTSessionCopyProperty(session, key: kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, allocator: nil, valueOut: &hardware) == noErr {
             self.hardware = (hardware == kCFBooleanTrue)
         }
-        try check(VTSessionPrepareToEncodeFrames(session))
+        try check(VTCompressionSessionPrepareToEncodeFrames(session))
         self.session = session
     }
 
@@ -96,7 +96,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         let status = VTCompressionSessionEncodeFrame(
             session, imageBuffer: pixelBuffer, presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
             duration: .invalid, frameProperties: properties, infoFlagsOut: nil
-        ) { [weak self] status, _, _, sampleBuffer, _, _ in
+        ) { [weak self] status, _, sampleBuffer in
                 guard let self else { return }
                 defer { self.pending -= 1 }
                 if status != noErr {

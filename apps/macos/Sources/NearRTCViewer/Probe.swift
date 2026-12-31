@@ -92,10 +92,10 @@ final class Probe {
         guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 0) else { return nil }
         let width = CVPixelBufferGetWidthOfPlane(buffer, 0)
         let height = CVPixelBufferGetHeightOfPlane(buffer, 0)
-        let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+        let bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
         let originX = width / 2 + width / 16
         let originY = height / 2 + height / 16
-        let pixels = stride / 4
+        let pixels = bytesPerRow / 4
         let bytes = base.assumingMemoryBound(to: UInt8.self)
         var total = 0.0
         var count = 0

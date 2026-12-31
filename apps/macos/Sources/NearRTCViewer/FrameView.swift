@@ -63,7 +63,7 @@ final class FrameView: NSView {
         metal.isOpaque = true
         metal.contentsScale = 2
         metal.displaySyncEnabled = true
-        wantLayer = true
+        wantsLayer = true
         layer = metal
     }
 
@@ -96,11 +96,11 @@ final class FrameView: NSView {
         }
         var texture: CVMetalTexture?
         CVMetalTextureCacheCreateTextureFromImage(
-            kCFAllocatorDefault, cache, buffer, nil, .bgra8Unorm, Int(frameSize.width), Int(frameSize.height), 0, &texture
+            kCFAllocatorDefault, cache!, buffer, nil, .bgra8Unorm, Int(frameSize.width), Int(frameSize.height), 0, &texture
         )
         if let texture, let source = CVMetalTextureGetTexture(texture), let command = commands.makeCommandBuffer() {
             // Letterbox: the frame's aspect decides the viewport inside the drawable.
-            let size = drawable.texture.width / Double(drawable.texture.height)
+            let size = Double(drawable.texture.width) / Double(drawable.texture.height)
             let aspect = frameSize.width / frameSize.height
             var width = Double(drawable.texture.width)
             var height = Double(drawable.texture.height)
@@ -179,11 +179,11 @@ final class FrameView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        onInput?(InputEvent(kind: .key, keycode: event.keyCode, down: 1, flags: UInt32(truncatingIfNeeded: event.modifierFlags.rawValue)))
+        onInput?(InputEvent(kind: .key, down: 1, keycode: event.keyCode, flags: UInt32(truncatingIfNeeded: event.modifierFlags.rawValue)))
     }
 
     override func keyUp(with event: NSEvent) {
-        onInput?(InputEvent(kind: .key, keycode: event.keyCode, down: 0, flags: UInt32(truncatingIfNeeded: event.modifierFlags.rawValue)))
+        onInput?(InputEvent(kind: .key, down: 0, keycode: event.keyCode, flags: UInt32(truncatingIfNeeded: event.modifierFlags.rawValue)))
     }
 
     override var isFlipped: Bool { false }

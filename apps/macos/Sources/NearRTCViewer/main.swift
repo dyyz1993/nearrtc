@@ -65,7 +65,8 @@ final class ViewerDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try supervisor.start()
             self.supervisor = supervisor
 
-            let view = try FrameView(device: MTLCreateSystemDefaultDevice() ?? fail("no Metal device"))
+            guard let device = MTLCreateSystemDefaultDevice() else { fail("no Metal device") }
+            let view = try FrameView(device: device)
             let width = options.int("width", 1280)
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: width, height: width * 9 / 16), styleMask: [.titled, .closable, .resizable],

@@ -48,7 +48,7 @@ final class Supervisor {
             }
             running = false
         }
-        queue.async {
+        queue.async { [self] in
             while true {
                 let data = errors.fileHandleForReading.availableData
                 if data.isEmpty { break }

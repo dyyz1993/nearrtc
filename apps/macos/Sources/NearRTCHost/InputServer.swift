@@ -60,7 +60,7 @@ final class InputServer {
         case .move:
             posted = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)
         case .button:
-            let button: CGMouseButton = [CGMouseButton.left, .right, .middle][Int(event.button) % 3]
+            let button: CGMouseButton = [CGMouseButton.left, .right, .center][Int(event.button) % 3]
             let type: CGEventType = event.down != 0
                 ? [.leftMouseDown, .rightMouseDown, .otherMouseDown][Int(event.button) % 3]
                 : [.leftMouseUp, .rightMouseUp, .otherMouseUp][Int(event.button) % 3]

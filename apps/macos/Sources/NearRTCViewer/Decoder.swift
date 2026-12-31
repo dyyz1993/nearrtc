@@ -49,27 +49,23 @@ final class H264Decoder {
             customBlockSource: nil, offsetToData: 0, dataLength: count, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block
         ) == noErr, let block else { return }
         unit.withUnsafeBytes { bytes in
-            _ = CMBlockBufferReplaceDataBytes(with: bytes.baseAddress!.assumingMemoryBound(to: CChar.self), block: block, offsetIntoDestination: 0, dataLength: count)
+            _ = CMBlockBufferReplaceDataBytes(with: bytes.baseAddress!.assumingMemoryBound(to: CChar.self), blockBuffer: block, offsetIntoDestination: 0, dataLength: count)
         }
         sequence += 1
-        let timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(value: CMTimeValue(sequence), timescale: 90000), decodeTimeStamp: .invalid)
+        // No NotSync attachment: a fresh sample buffer is a sync sample, and
+        // VideoToolbox starts decoding at it.
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(value: CMTimeValue(sequence), timescale: 90000), decodeTimeStamp: .invalid)
         var sampleBuffer: CMSampleBuffer?
         var size = count
         guard CMSampleBufferCreate(
-            allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format, sampleCount: 1,
-            sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size,
-            sampleBufferOut: &sampleBuffer
+            allocator: kCFAllocatorDefault, dataBuffer: block, dataReady: true, makeDataReadyCallback: nil, refcon: nil,
+            formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+            sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sampleBuffer
         ) == noErr, let sampleBuffer else { return }
-        if key {
-            if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: true) as? NSMutableArray,
-               let attachment = attachments.firstObject as? NSMutableDictionary {
-                attachment[kCMSampleAttachmentKey_NotSync] = kCFBooleanFalse
-            }
-        }
         let started = monotonic()
         let seq = sequence
         let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sampleBuffer, flags: [], infoFlagsOut: nil) {
-            [weak self] status, _, _, imageBuffer, _, _ in
+            [weak self] status, _, imageBuffer, _, _ in
             guard let self else { return }
             guard status == noErr, let imageBuffer else {
                 self.failures += 1
@@ -124,7 +120,7 @@ final class H264Decoder {
         }
         var description: CMVideoFormatDescription?
         try blob.withUnsafeBytes { raw in
-            var pointers = offsets.map { raw.baseAddress! + $0 }
+            var pointers = offsets.map { raw.baseAddress!.advanced(by: $0).assumingMemoryBound(to: UInt8.self) }
             let status = CMVideoFormatDescriptionCreateFromH264ParameterSets(
                 allocator: kCFAllocatorDefault, parameterSetCount: sets.count, parameterSetPointers: &pointers,
                 parameterSetSizes: sets.map(\.count), nalUnitHeaderLength: 4, formatDescriptionOut: &description
@@ -138,7 +134,7 @@ final class H264Decoder {
 extension VTDecompressionSession {
     var hardware: Bool? {
         var value: CFBoolean?
-        guard VTSessionCopyProperty(self, key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder, allocator: nil, propertyValueOut: &value) == noErr else { return nil }
+        guard VTSessionCopyProperty(self, key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder, allocator: nil, valueOut: &value) == noErr else { return nil }
         return value == kCFBooleanTrue
     }
 }
