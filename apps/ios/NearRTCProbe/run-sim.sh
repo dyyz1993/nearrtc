@@ -54,8 +54,13 @@ kill -INT "$RECORDER" 2>/dev/null || true
 wait "$RECORDER" 2>/dev/null || true
 kill "$HOST" "$DIRECTORY" 2>/dev/null || true
 wait 2>/dev/null || true
-/usr/bin/grep -E "viewer-summary|present-base|probe \{" "$DATA/Documents/probe.log" | tail -8
-/usr/bin/grep -E "viewer-stats" "$DATA/Documents/probe.log" | tail -3
-tail -3 "$OUT/host.log"
-ls -la "$OUT/ios-probe.mp4"
+if [ -f "$DATA/Documents/probe.log" ]; then
+  /usr/bin/grep -E "viewer-summary|present-base|probe \{" "$DATA/Documents/probe.log" | tail -8 || true
+  /usr/bin/grep -E "viewer-stats" "$DATA/Documents/probe.log" | tail -3 || true
+else
+  echo "no probe.log: the app did not get as far as its configuration"
+  ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | /usr/bin/grep -i nearrtc | head -2
+fi
+tail -3 "$OUT/host.log" || true
+ls -la "$OUT/ios-probe.mp4" || true
 echo "IOS-PROBE-DONE $(date '+%H:%M:%S')"

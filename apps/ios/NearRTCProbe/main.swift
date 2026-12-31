@@ -149,6 +149,7 @@ final class ProbeAppDelegate: UIResponder, UIApplicationDelegate {
 
 /// iOS 27 refuses to run an app without a scene delegate, so the window
 /// lives here.
+@objc(ProbeSceneDelegate)
 final class ProbeSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 
