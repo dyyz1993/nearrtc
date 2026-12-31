@@ -27,6 +27,13 @@ final class H264Decoder {
     }
 
     private func decode(key: Bool, _ unit: Data) {
+        if key {
+            do {
+                _ = try Self.formatDescription(unit)
+            } catch {
+                if rejected < 3 { log("keyframe without usable SPS/PPS: \(error) — \(unit.prefix(12).map { String(format: "%02x", $0) }.joined())") }
+            }
+        }
         if key, let (description, token) = try? Self.formatDescription(unit) {
             if token != formatToken {
                 formatToken = token
@@ -41,6 +48,7 @@ final class H264Decoder {
         }
         guard let session, let format else {
             rejected += 1
+            if rejected < 3 { log("rejected frame key=\(key) bytes=\(unit.count)") }
             return
         }
         let count = unit.count

@@ -87,8 +87,10 @@ final class ViewerDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             } else {
                 window.center()
             }
+            window.level = .floating
             window.isReleasedWhenClosed = false
             window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
             self.view = view
             self.window = window
 

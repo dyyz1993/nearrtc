@@ -30,6 +30,8 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     private let queue = DispatchQueue(label: "neartc.capture", qos: .userInteractive)
     private var pending = 0
     private(set) var skipped = 0
+    /// Frames the encoder itself threw away to keep up (`frameDropped`).
+    private(set) var encoderDrops = 0
     private var sequence: Int64 = 0
     private var lumaChecked = false
 
@@ -158,13 +160,14 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         let status = VTCompressionSessionEncodeFrame(
             session, imageBuffer: pixelBuffer, presentationTimeStamp: time,
             duration: .invalid, frameProperties: properties, infoFlagsOut: nil
-        ) { [weak self] status, _, sampleBuffer in
+        ) { [weak self] status, flags, sampleBuffer in
                 guard let self else { return }
                 defer { self.pending -= 1 }
                 if status != noErr {
                     log("encode status \(status)")
                     return
                 }
+                if flags.contains(.frameDropped) { self.encoderDrops += 1 }
                 if let sampleBuffer, let (unit, key) = Self.accessUnit(sampleBuffer) {
                     self.onFrame?(unit, key)
                 }

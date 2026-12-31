@@ -18,6 +18,8 @@ final class FrameView: NSView {
     private let renderQueue = DispatchQueue(label: "neartc.render", qos: .userInteractive)
     private var latest: (CVPixelBuffer, Int, Double)?
     private var busy = false
+    /// Sequence of the frame waiting for its present; nil when none is.
+    private var inflight: Int?
     private var frameSize = CGSize.zero
 
     var onPresented: ((Int, Double, Double) -> Void)?
@@ -25,6 +27,11 @@ final class FrameView: NSView {
     var onInput: ((InputEvent) -> Void)?
     private(set) var presented = 0
     private(set) var dropped = 0
+    /// Frames whose present never came (window hidden or occluded): the flow
+    /// continues after `presentTimeout` so one lost present cannot stall it.
+    private(set) var unpresented = 0
+    private(set) var noDrawable = 0
+    var presentTimeout: Double = 0.15
 
     init(device: MTLDevice) throws {
         self.device = device
@@ -83,6 +90,23 @@ final class FrameView: NSView {
         }
     }
 
+    /// Called on renderQueue when the present of `sequence` is given up on.
+    private func finish(sequence: Int, presentedAt: Double?, arrived: Double) {
+        guard inflight == sequence else { return }
+        inflight = nil
+        busy = false
+        if let presentedAt {
+            presented += 1
+            onPresented?(sequence, presentedAt, arrived)
+        } else {
+            unpresented += 1
+        }
+        if let next = latest {
+            latest = nil
+            render(next.0, sequence: next.1, arrived: next.2)
+        }
+    }
+
     private func render(_ buffer: CVPixelBuffer, sequence: Int, arrived: Double) {
         busy = true
         onBeforePresent?(buffer, sequence)
@@ -91,9 +115,11 @@ final class FrameView: NSView {
         metal.drawableSize = CGSize(width: bounds.width * 2, height: bounds.height * 2)
         CATransaction.commit()
         guard let drawable = metal.nextDrawable() else {
+            noDrawable += 1
             busy = false
             return
         }
+        inflight = sequence
         var texture: CVMetalTexture?
         CVMetalTextureCacheCreateTextureFromImage(
             kCFAllocatorDefault, cache!, buffer, nil, .bgra8Unorm, Int(frameSize.width), Int(frameSize.height), 0, &texture
@@ -123,17 +149,12 @@ final class FrameView: NSView {
         }
         drawable.addPresentedHandler { [weak self] drawable in
             guard let self else { return }
-            self.renderQueue.async {
-                self.presented += 1
-                self.onPresented?(sequence, drawable.presentedTime, arrived)
-                self.busy = false
-                if let next = self.latest {
-                    self.latest = nil
-                    self.render(next.0, sequence: next.1, arrived: next.2)
-                }
-            }
+            self.renderQueue.async { self.finish(sequence: sequence, presentedAt: drawable.presentedTime, arrived: arrived) }
         }
         drawable.present()
+        renderQueue.asyncAfter(deadline: .now() + presentTimeout) { [weak self] in
+            self?.finish(sequence: sequence, presentedAt: nil, arrived: arrived)
+        }
     }
 
     // MARK: Input

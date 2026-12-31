@@ -14,11 +14,12 @@ public enum Wire {
     }
 
     /// Parse one record from the head of `data`; nil when incomplete or malformed.
+    /// `!IB`: four length bytes, then the flags byte (bit 0 = keyframe), then the unit.
     public static func parseRecord(_ data: Data) -> (key: Bool, unit: Data, size: Int)? {
         guard data.count >= 5 else { return nil }
         let length = data.prefix(4).reduce(0) { $0 << 8 | UInt32($1) }
         guard length > 0, length <= 2 * 1024 * 1024 - 64, data.count >= 5 + Int(length) else { return nil }
-        return (data[data.startIndex + 1] & 1 != 0, data.subdata(in: data.startIndex + 5 ..< data.startIndex + 5 + Int(length)), 5 + Int(length))
+        return (data[data.startIndex + 4] & 1 != 0, data.subdata(in: data.startIndex + 5 ..< data.startIndex + 5 + Int(length)), 5 + Int(length))
     }
 
     public static func keyframeRequest(in line: Substring) -> Bool {

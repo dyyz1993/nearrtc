@@ -52,6 +52,7 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     private var limit: Timer?
     private var frames = 0
     private var bytes = 0
+    private var keys = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         log("host pid \(ProcessInfo.processInfo.processIdentifier) source \(synthetic ? "synthetic" : "screen") \(CommandLine.arguments.dropFirst().joined(separator: " "))")
@@ -76,6 +77,7 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
                 self.supervisor?.send(key: key, unit)
                 self.frames += 1
                 self.bytes += unit.count
+                if key { self.keys += 1 }
             }
             input.virtualClicks = synthetic
             input.onVirtualClick = { [weak self] in self?.encoder.synthetic?.click() }
@@ -108,11 +110,12 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         stats = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
-            log(String(format: "host-stats frames=%d kbps=%.0f sent=%d skipped=%d injected=%d encoder=%@",
-                       self.frames, Double(self.bytes) * 8 / 1000 / 2, self.supervisor?.sentFrames ?? 0, self.encoder.skipped,
+            log(String(format: "host-stats frames=%d keys=%d kbps=%.0f sent=%d skipped=%d encdropped=%d injected=%d encoder=%@",
+                       self.frames, self.keys, Double(self.bytes) * 8 / 1000 / 2, self.supervisor?.sentFrames ?? 0, self.encoder.skipped, self.encoder.encoderDrops,
                        self.input.injected, self.encoder.hardware ? "hardware" : "software"))
             self.frames = 0
             self.bytes = 0
+            self.keys = 0
         }
         if let text = options.string("run-seconds"), let seconds = Double(text) {
             limit = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in exit(0) }
