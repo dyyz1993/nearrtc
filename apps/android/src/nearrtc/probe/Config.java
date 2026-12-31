@@ -11,8 +11,8 @@ import java.util.Properties;
 
 // Everything the app needs comes from its private files directory, pushed
 // with `adb shell run-as nearrtc.probe`, never from a command line:
-// `probe.properties` (directory, local, input, width, height, probe) and
-// `pair.key` (the 32-byte lab pair key, raw or 64 hex characters).
+// `probe.properties` (directory, local, input, width, height, probe,
+// lowlatency, drainwait, spsvui) and `pair.key` (the 32-byte lab pair key, raw or 64 hex characters).
 final class Config {
     final byte[] pairKey;
     final String directory;
@@ -23,6 +23,15 @@ final class Config {
     final int height;
     // Click interval in seconds, as the desktop viewer's --probe; 0 sends none.
     final double probe;
+    // Ask the decoder for its low-latency mode (realtime priority, operating
+    // rate, Qualcomm's switch); the alternative is a plain configuration.
+    final boolean lowLatency;
+    // How long the decoder thread looks for a finished frame after handing
+    // one in, in milliseconds; 0 takes whatever is there and moves on.
+    final int drainWaitMs;
+    // Rewrite the stream's SPS to carry the bitstream restriction (no
+    // reordering, one frame buffered) before it reaches the decoder.
+    final boolean spsVui;
 
     private Config(byte[] pairKey, Properties p) throws IOException {
         this.pairKey = pairKey;
@@ -32,6 +41,9 @@ final class Config {
         width = Integer.parseInt(p.getProperty("width", "1280"));
         height = Integer.parseInt(p.getProperty("height", "720"));
         probe = Double.parseDouble(p.getProperty("probe", "0"));
+        lowLatency = Boolean.parseBoolean(p.getProperty("lowlatency", "false"));
+        drainWaitMs = Integer.parseInt(p.getProperty("drainwait", "0"));
+        spsVui = Boolean.parseBoolean(p.getProperty("spsvui", "false"));
     }
 
     static Config load(Path files) throws IOException {
@@ -39,13 +51,16 @@ final class Config {
         try (InputStream in = new FileInputStream(files.resolve("probe.properties").toFile())) {
             properties.load(new InputStreamReader(in, StandardCharsets.UTF_8));
         }
-        byte[] key = Files.readAllBytes(files.resolve("pair.key"));
-        if (key.length == 64) {
-            byte[] raw = new byte[32];
-            for (int i = 0; i < raw.length; i++) {
-                raw[i] = (byte) Integer.parseInt(new String(key, i * 2, 2, StandardCharsets.US_ASCII), 16);
+        // The hex form may arrive with a trailing newline (a shell `echo`);
+        // a raw 32-byte key is taken as is.
+        byte[] file = Files.readAllBytes(files.resolve("pair.key"));
+        String text = new String(file, StandardCharsets.US_ASCII).trim();
+        byte[] key = file;
+        if (text.length() == 64 && text.chars().allMatch(c -> Character.digit(c, 16) >= 0)) {
+            key = new byte[32];
+            for (int i = 0; i < key.length; i++) {
+                key[i] = (byte) Integer.parseInt(text.substring(i * 2, i * 2 + 2), 16);
             }
-            key = raw;
         }
         if (key.length != 32) {
             throw new IOException("pair.key must hold 32 bytes or 64 hex characters, got " + key.length);

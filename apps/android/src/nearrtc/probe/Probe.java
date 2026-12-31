@@ -47,7 +47,7 @@ final class Probe {
     private int lastCount = -1;
     private Long lastPresented;
     private int id;
-    private final List<Double> samples = new ArrayList<>();
+    private final List<double[]> samples = new ArrayList<>(); // {click→presented, click→left transport, click→decoded}
     private int missed;
     private boolean started;
 
@@ -94,8 +94,10 @@ final class Probe {
 
     // The decoder thread, once the frame reached the screen: a patch in the
     // probe target's surround (an eighth of the short side right and below
-    // the centre) and the time the frame was presented.
-    void observe(double luma, long sequence, long presentedNs) {
+    // the centre), the time the frame was presented, the time it left the
+    // transport and the time the decoder handed it out (0 when unknown) —
+    // the gaps split one sample into transport, decode and display.
+    void observe(double luma, long sequence, long presentedNs, long arrivedNs, long decodedNs) {
         queue.post(() -> {
             synchronized (this) {
                 long now = System.nanoTime();
@@ -128,8 +130,10 @@ final class Probe {
                     long[] probe = flip;
                     flip = null;
                     double ms = (presentedNs - probe[2]) / 1_000_000.0;
-                    samples.add(ms);
-                    Log.i(TAG, String.format(Locale.ROOT, "probe {\"id\":%d,\"ms\":%.1f}", probe[1], ms));
+                    double arrived = arrivedNs > 0 ? (arrivedNs - probe[2]) / 1_000_000.0 : -1;
+                    double decoded = decodedNs > 0 ? (decodedNs - probe[2]) / 1_000_000.0 : -1;
+                    samples.add(new double[] {ms, arrived, decoded});
+                    Log.i(TAG, String.format(Locale.ROOT, "probe {\"id\":%d,\"ms\":%.1f,\"arr\":%.1f,\"dec\":%.1f}", probe[1], ms, arrived, decoded));
                 }
             }
         });
@@ -154,26 +158,53 @@ final class Probe {
         return null;
     }
 
-    // Nearest-rank percentiles, as the desktop viewer's summary.
+    // Nearest-rank percentiles, as the desktop viewer's summary; the arrival
+    // and decode figures split each sample into transport, decode and display.
     String summary() {
-        List<Double> sorted;
+        List<double[]> rows;
         int misses;
         synchronized (this) {
-            sorted = new ArrayList<>(samples);
+            rows = new ArrayList<>(samples);
             misses = missed;
         }
-        Collections.sort(sorted);
-        if (sorted.isEmpty()) {
+        if (rows.isEmpty()) {
             return "{\"n\":0,\"missed\":" + misses + "}";
+        }
+        List<Double> presented = column(rows, 0);
+        List<Double> arrived = column(rows, 1);
+        List<Double> decoded = column(rows, 2);
+        String split = "";
+        if (!arrived.isEmpty()) {
+            split += String.format(Locale.ROOT, ",\"median_arrived_ms\":%.1f,\"p95_arrived_ms\":%.1f", rank(arrived, 0.5), rank(arrived, 0.95));
+        }
+        if (!decoded.isEmpty()) {
+            split += String.format(Locale.ROOT, ",\"median_decoded_ms\":%.1f", rank(decoded, 0.5));
         }
         return String.format(
                 Locale.ROOT,
-                "{\"n\":%d,\"median_ms\":%.1f,\"p95_ms\":%.1f,\"max_ms\":%.1f,\"missed\":%d}",
-                sorted.size(),
-                sorted.get((int) ((sorted.size() - 1) * 0.5)),
-                sorted.get((int) ((sorted.size() - 1) * 0.95)),
-                sorted.get(sorted.size() - 1),
-                misses);
+                "{\"n\":%d,\"median_ms\":%.1f,\"p95_ms\":%.1f,\"max_ms\":%.1f,\"missed\":%d%s}",
+                presented.size(),
+                rank(presented, 0.5),
+                rank(presented, 0.95),
+                presented.get(presented.size() - 1),
+                misses,
+                split);
+    }
+
+    // One column of the samples, sorted, without the unknowns (negative).
+    private static List<Double> column(List<double[]> rows, int index) {
+        List<Double> values = new ArrayList<>();
+        for (double[] row : rows) {
+            if (row[index] >= 0) {
+                values.add(row[index]);
+            }
+        }
+        Collections.sort(values);
+        return values;
+    }
+
+    private static double rank(List<Double> sorted, double fraction) {
+        return sorted.get((int) ((sorted.size() - 1) * fraction));
     }
 
     String line() {

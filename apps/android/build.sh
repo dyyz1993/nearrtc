@@ -10,15 +10,20 @@ NDK=${NDK:-$(ls -d "$SDK"/ndk/* | tail -1)}
 BUILD_TOOLS=${BUILD_TOOLS:-$(ls -d "$SDK"/build-tools/* | tail -1)}
 PLATFORM=${PLATFORM:-$(ls -d "$SDK"/platforms/android-* | sort -V | tail -1)}
 OUT=${1:-apps/android/build}
-TOOLCHAIN=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
+TOOLCHAIN=$(ls -d "$NDK"/toolchains/llvm/prebuilt/* | tail -1)/bin
 CLANG=$TOOLCHAIN/aarch64-linux-android24-clang
 API=${API:-24}
 export PATH=$HOME/.cargo/bin:$PATH
-export CC_aarch64_linux_android=$CLANG
-export AR_aarch64_linux_android=$TOOLCHAIN/llvm-ar
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$CLANG
 
-(cd crates && cargo build --release --target aarch64-linux-android --features android -p nearrtc-probe)
+# LIB=<libnearrtc_probe.so> skips cargo: when only Java changed, point it at
+# the library from the previous build and the whole thing takes seconds.
+if [ -z "${LIB:-}" ]; then
+  export CC_aarch64_linux_android=$CLANG
+  export AR_aarch64_linux_android=$TOOLCHAIN/llvm-ar
+  export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$CLANG
+  (cd crates && cargo build --release --target aarch64-linux-android --features android -p nearrtc-probe)
+  LIB=crates/target/aarch64-linux-android/release/libnearrtc_probe.so
+fi
 rm -rf "$OUT"
 mkdir -p "$OUT/classes/nearrtc/probe" "$OUT/dex" "$OUT/lib/arm64-v8a"
 javac --release 11 -classpath "$PLATFORM/android.jar" -d "$OUT/classes" apps/android/src/nearrtc/probe/*.java
@@ -26,7 +31,7 @@ javac --release 11 -classpath "$PLATFORM/android.jar" -d "$OUT/classes" apps/and
 "$BUILD_TOOLS/aapt2" link -o "$OUT/unsigned.apk" --manifest apps/android/AndroidManifest.xml -I "$PLATFORM/android.jar" \
   --min-sdk-version "$API" --target-sdk-version 34 --version-code 1 --version-name 0.1
 (cd "$OUT/dex" && zip -q -X ../unsigned.apk classes.dex)
-cp crates/target/aarch64-linux-android/release/libnearrtc_probe.so "$OUT/lib/arm64-v8a/"
+cp "$LIB" "$OUT/lib/arm64-v8a/"
 (cd "$OUT" && zip -q -X unsigned.apk lib/arm64-v8a/libnearrtc_probe.so)
 "$BUILD_TOOLS/zipalign" -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
 KEYSTORE=${KEYSTORE:-apps/android/debug.keystore}

@@ -56,6 +56,10 @@ public final class MainActivity extends Activity implements android.view.Surface
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // MIUI 11 on the Redmi Note 7 leaves the manifest's landscape alone;
+        // asking from here turns the picture. Either way the probe reads the
+        // surface's own buffer, so the numbers do not depend on it.
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -64,8 +68,8 @@ public final class MainActivity extends Activity implements android.view.Surface
         hud = new TextView(this);
         hud.setTextColor(Color.WHITE);
         hud.setBackgroundColor(0x88000000);
-        hud.setTextSize(13);
-        hud.setPadding(16, 10, 16, 10);
+        hud.setTextSize(9);
+        hud.setPadding(12, 6, 12, 6);
         root.addView(hud, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         setContentView(root);
         surface.getHolder().addCallback(this);
