@@ -103,7 +103,10 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         try set(session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
         try set(session, kVTCompressionPropertyKey_AverageBitRate, kCFNumberInt(kbps * 1000))
         try set(session, kVTCompressionPropertyKey_MaxKeyFrameInterval, kCFNumberInt(0))
-        try set(session, kVTCompressionPropertyKey_MaxFrameDelayCount, kCFNumberInt(1))
+        // Not every encoder takes this one (the macOS 26 hardware encoder
+        // answers -12900); it only bounds latency, so a refusal is logged.
+        let delay = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: kCFNumberInt(1))
+        if delay != noErr { log("encoder ignores MaxFrameDelayCount (\(delay))") }
         var hardware: CFBoolean?
         if VTSessionCopyProperty(session, key: kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, allocator: nil, valueOut: &hardware) == noErr {
             self.hardware = (hardware == kCFBooleanTrue)
