@@ -232,13 +232,15 @@ class Budget:
     it bounds the target — the median of the last five seconds of samples: a
     report that lands two packets into a train under-reads the link, a shaper
     releasing late packets back to back over-reads it, and one sample alone
-    moves nothing. A backlog on the way shows as the acknowledged frame ageing
-    while we keep sending; a still screen ages too, but sends almost nothing,
-    so only an active sender's age counts, and one keyframe's worth of
-    serialization on the link is not a backlog. The age also swings with where
-    a report falls between two frames (the receiver reports every 25 to 60 ms),
-    so only three reports in a row past the allowance cut. Additive increase,
-    multiplicative decrease, as everywhere.
+    moves nothing. The median still wanders a few per cent, so the bound pulls
+    the target down only when it is more than a tenth above it, and a raise
+    within a tenth of the bound waits. A backlog on the way shows as the
+    acknowledged frame ageing while we keep sending; a still screen ages too,
+    but sends almost nothing, so only an active sender's age counts, and one
+    keyframe's worth of serialization on the link is not a backlog. The age
+    also swings with where a report falls between two frames (the receiver
+    reports every 25 to 60 ms), so only three reports in a row past the
+    allowance cut. Additive increase, multiplicative decrease, as everywhere.
     """
 
     RATE_WINDOW = 5.0
@@ -335,15 +337,19 @@ class Budget:
                 self.target = max(self.min_kbps, self.target // 2)
                 self.reason = f"cut age {age * 1000:.0f} ms"
                 moved = True
-            if self.target > self.bound():
+            # The bound is the estimate's noise within a tenth either way: a
+            # dip has to exceed that to pull the target down, and the target
+            # may sit that far above it, so the two stop chasing each other.
+            if self.target > self.bound() * 1.1:
                 self.target = max(self.min_kbps, self.bound())
                 self.reason = f"bound capacity {self.capacity}"
                 moved = True
         now = self.clock()
         if moved or self.hot or now - self.last_raise < 1.0 or now - self.last_cut < 2.0:
             return self.target if moved else None
-        bound = min(self.bound(), self.max_kbps)
-        if self.target >= bound:
+        # The ceiling is exact; only a bound from the link estimate is noisy.
+        bound, slack = (self.max_kbps, 1.0) if self.bound() >= self.max_kbps else (self.bound(), 1.1)
+        if self.target >= bound / slack:
             return None
         self.last_raise = now
         self.target = min(bound, int(self.target * 1.25) + 1)

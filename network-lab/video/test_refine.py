@@ -176,6 +176,29 @@ class BudgetTests(unittest.TestCase):
             moved = self.report(50 + n * 40, 1000 + n * 1000, 0.05, 2000, 0.4) or moved
         self.assertEqual((self.ctl.capacity, moved, self.ctl.reason), (2000, 1400, "bound capacity 2000"))
 
+    def test_bound_and_target_leave_each_other_alone_within_a_tenth(self):
+        """The median of the samples wanders a few per cent on a steady link;
+        the target must not chase it, either way."""
+        self.feed()
+        self.report(50, 1000, 0.05, 2000)
+        self.assertEqual((self.ctl.capacity, self.ctl.target), (2000, 1400))
+        # The estimate dips 8%: no pull.
+        for n in (1, 2, 3):
+            self.feed()
+            self.assertEqual(self.report(90 + n * 40, 1000 + n * 1000, 0.05, 1850, 0.4), None)
+        self.assertEqual((self.ctl.capacity, self.ctl.target), (1850, 1400))
+        # ... and reads 8% high: no raise, 1400 is within a tenth of 1512.
+        for n in range(4, 9):
+            self.feed()
+            self.assertEqual(self.report(210 + n * 40, 5000 + n * 1000, 0.05, 2160, 0.4), None)
+        self.assertEqual((self.ctl.capacity, self.ctl.target), (2160, 1400))
+        # The cap halves: once half the window says so, down before anything queues.
+        moved = None
+        for n in range(9, 16):
+            self.feed()
+            moved = self.report(570 + n * 40, 10000 + n * 1000, 0.05, 1000, 0.4) or moved
+        self.assertEqual((self.ctl.capacity, moved, self.ctl.reason), (1000, 700, "bound capacity 1000"))
+
     def aged(self, count, age=0.3, sample=100000, step=0.04):
         """`count` reports in a row whose acknowledged frame is `age` old, from
         a receiver whose byte count keeps growing."""
