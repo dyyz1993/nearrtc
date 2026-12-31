@@ -96,7 +96,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
             codecType: kCMVideoCodecType_H264, encoderSpecification: nil, imageBufferAttributes: attributes,
             compressedDataAllocator: kCFAllocatorDefault, outputCallback: nil, refcon: nil, compressionSessionOut: &session
         )
-        try check(status)
+        try check(status, "create \(width)x\(height)")
         guard let session else { throw Failure("no compression session") }
         try set(session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue)
         try set(session, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel)
@@ -108,19 +108,23 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         if VTSessionCopyProperty(session, key: kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, allocator: nil, valueOut: &hardware) == noErr {
             self.hardware = (hardware == kCFBooleanTrue)
         }
-        try check(VTCompressionSessionPrepareToEncodeFrames(session))
+        var encoder: CFString?
+        if VTSessionCopyProperty(session, key: kVTCompressionPropertyKey_EncoderID, allocator: nil, valueOut: &encoder) == noErr {
+            log("encoder \(encoder.map { String($0) } ?? "?") hardware=\(hardware == kCFBooleanTrue)")
+        }
+        try check(VTCompressionSessionPrepareToEncodeFrames(session), "prepare to encode")
         self.session = session
     }
 
     private func set(_ session: VTCompressionSession, _ key: CFString, _ value: CFTypeRef) throws {
-        try check(VTSessionSetProperty(session, key: key, value: value))
+        try check(VTSessionSetProperty(session, key: key, value: value), "set \(key)")
     }
 
     private func kCFNumberInt(_ value: Int) -> CFNumber { NSNumber(value: value) }
 
-    private func check(_ status: OSStatus) throws {
+    private func check(_ status: OSStatus, _ what: String) throws {
         guard status != noErr else { return }
-        throw Failure("VideoToolbox status \(status)")
+        throw Failure("VideoToolbox \(status) at \(what)")
     }
 
     // MARK: frames
