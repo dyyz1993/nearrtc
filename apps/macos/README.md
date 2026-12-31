@@ -85,10 +85,23 @@ rate-limited path (see `docs/VIDEO_APP_CROSS_ZH.md`):
   the target bitrate per second; 100 is what kept a 5 Mbps capped path alive;
 - `--kbps` — the encoder's average target.
 
-`host-stats` carries `keys=`, `idr_req=`, `key_kb=` and `max_au_kb=` so a
-keyframe storm or an oversized IDR is visible; the sender's `shaper-stats`
-line (`overflow` against `lost`, `peak_backlog_ms`) tells a queue blown by
-bursts from plain loss.
+`--rate-control` hands the bitrate to the sender instead of fixing it: the
+supervisor (`resumption.py --rate-control <kbps> --start-kbps <n>`) reads the
+receiver's reports — the rate its latest packet train arrived at is the link's
+drain rate, the age of the frame it acknowledges is the queue on the way — and
+moves the encoder target between `--start-kbps` (2500) and `--kbps` (additive
+up, multiplicative down, 70 % of the link at most) through `B <kbps>` lines;
+the host applies them with `setBitrate`. With it the worker also paces
+(`NEARRTC_PACE`): each frame is spread over the time twice the measured link
+rate needs instead of a fixed 8 ms, so a shaper's queue never sees a burst.
+Without `--rate-control` nothing changes: the lab's baselines were taken with
+the 8 ms spread. The sender logs each move as `budget <kbps> kbps: <why>`.
+
+`host-stats` carries `keys=`, `idr_req=`, `key_kb=`, `max_au_kb=` and the
+encoder's current `target=` so a keyframe storm, an oversized IDR or a
+controller that never moved is visible; the sender's `shaper-stats` line
+(`overflow` against `lost`, `peak_backlog_ms`) tells a queue blown by bursts
+from plain loss.
 
 ## Permissions
 

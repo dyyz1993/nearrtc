@@ -2,6 +2,7 @@
 
 import math
 import time
+from collections import deque
 from queue import Empty, SimpleQueue
 
 
@@ -218,3 +219,117 @@ class Refinement:
             # Keep the link busy across clock quantization while bounding
             # the allowed queue to less than three ticks.
             self.busy_until = self.finish - 0.08
+
+
+class Budget:
+    """Target bitrate for an encoder we cannot pace ourselves (VideoToolbox).
+
+    The transport forwards each receiver report: the receiver's byte count and
+    clock, the age of the frame it acknowledged and the rate its latest packet
+    train arrived at. That rate is the link's drain rate whenever trains arrive
+    faster than the link drains (the worker paces at twice it, so they do), so
+    it bounds the target. A backlog on the way shows as the acknowledged frame
+    ageing while we keep sending; a still screen ages too, but sends almost
+    nothing, so only an active sender's age counts, and one keyframe's worth
+    of serialization on the link is not a backlog. The age also swings with
+    where a report falls between two frames (the receiver reports every 25 to
+    60 ms), so only three reports in a row past the allowance cut. Additive
+    increase, multiplicative decrease, as everywhere.
+    """
+
+    def __init__(self, max_kbps, *, start_kbps=2500, min_kbps=300, share=0.7, clock=time.monotonic):
+        if not 300 <= max_kbps <= 50000:
+            raise ValueError("bitrate ceiling must be 300..50000 kbps")
+        self.max_kbps = max_kbps
+        self.min_kbps = min_kbps
+        self.share = share
+        self.clock = clock
+        self.feedback = SimpleQueue()
+        self.target = min(max_kbps, max(min_kbps, start_kbps))
+        self.capacity = None
+        self.floor = math.inf  # lowest age of the last five seconds
+        self.previous = None
+        self.recent = deque()
+        self.units = deque()
+        self.ages = deque()
+        self.hot = 0
+        self.last_age = self.last_sample = 0
+        self.last_cut = -math.inf
+        self.last_raise = clock()
+        self.reason = "start"
+
+    def report(self, ms, total, age, sample=0):
+        self.feedback.put((ms, total, age, sample, self.clock()))
+
+    def sent(self, length):
+        """Every access unit handed to the transport."""
+        now = self.clock()
+        self.recent.append(now)
+        while self.recent and self.recent[0] < now - 1.0:
+            self.recent.popleft()
+        self.units.append((now, length))
+        while self.units and self.units[0][0] < now - 2.0:
+            self.units.popleft()
+
+    def bound(self):
+        return self.max_kbps if self.capacity is None else int(self.capacity * self.share)
+
+    def poll(self):
+        """Apply the reports queued so far; the target when it moved, else None."""
+        moved = False
+        while True:
+            try:
+                ms, total, age, sample, now = self.feedback.get_nowait()
+            except Empty:
+                break
+            while self.recent and self.recent[0] < now - 1.0:
+                self.recent.popleft()
+            while self.units and self.units[0][0] < now - 2.0:
+                self.units.popleft()
+            if self.previous is not None:
+                stamp, amount = self.previous
+                if total < amount or ms < stamp:
+                    # A new receiver: its floor and its link are unknown again.
+                    self.ages.clear()
+                    self.hot = 0
+                    self.capacity = None
+            self.previous = (ms, total)
+            self.last_age, self.last_sample = age, sample
+            # The floor is learned while sending only: an idle age says
+            # nothing about the path.
+            active = len(self.recent) >= 8
+            if active:
+                self.ages.append((now, age))
+                while self.ages and self.ages[0][0] < now - 5.0:
+                    self.ages.popleft()
+                self.floor = min(a for _, a in self.ages)
+            if sample:
+                self.capacity = max(150, min(sample, 12000))
+            # The largest frame of the last two seconds (a keyframe) takes
+            # its serialization time through the link on its own.
+            backlog = 0.1 + (max((length for _, length in self.units), default=0) * 8 / (self.capacity * 1000) if self.capacity else 0.0)
+            active = len(self.recent) >= 8
+            self.hot = self.hot + 1 if active and age - self.floor > backlog else 0
+            if (
+                self.hot >= 3
+                and now - self.last_cut > 0.3
+                and self.target > self.min_kbps
+            ):
+                self.last_cut = now
+                self.target = max(self.min_kbps, self.target // 2)
+                self.reason = f"cut age {age * 1000:.0f} ms"
+                moved = True
+            if self.target > self.bound():
+                self.target = max(self.min_kbps, self.bound())
+                self.reason = f"bound capacity {self.capacity}"
+                moved = True
+        now = self.clock()
+        if moved or self.hot or now - self.last_raise < 1.0 or now - self.last_cut < 2.0:
+            return self.target if moved else None
+        bound = min(self.bound(), self.max_kbps)
+        if self.target >= bound:
+            return None
+        self.last_raise = now
+        self.target = min(bound, int(self.target * 1.25) + 1)
+        self.reason = "raise"
+        return self.target

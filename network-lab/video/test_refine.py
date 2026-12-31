@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from refine import Refinement
+from refine import Budget, Refinement
 from score_auto import details
 
 
@@ -127,3 +127,120 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(row["timely_fps"], round(2 / 3.5, 2))
         self.assertEqual(row["texture_50_ms"], 600)
         self.assertIsNone(row["texture_ms"])
+
+
+class BudgetTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 0.0
+        self.ctl = Budget(8000, clock=lambda: self.now)
+
+    def feed(self, frames=10, length=5000):
+        for _ in range(frames):
+            self.ctl.sent(length)
+
+    def report(self, ms, total, age, sample, seconds=0.04):
+        self.now += seconds
+        self.ctl.report(ms, total, age, sample)
+        return self.ctl.poll()
+
+    def test_fast_link_raises_one_step_per_second_to_the_ceiling(self):
+        self.feed()
+        self.assertEqual(self.report(50, 1000, 0.05, 100000), None)
+        self.assertEqual(self.ctl.capacity, 12000)
+        raises = []
+        for second in range(1, 8):
+            self.feed()
+            raises.append(self.report(50 + second * 40, 1000 + second * 50, 0.05, 100000, 1.0))
+        self.assertEqual(raises, [3126, 3908, 4886, 6108, 7636, 8000, None])
+        self.assertEqual(self.ctl.target, 8000)
+
+    def test_link_rate_bounds_the_target_and_a_drop_cuts_at_once(self):
+        self.feed()
+        self.assertEqual(self.report(50, 1000, 0.05, 100000), None)
+        self.assertEqual(self.ctl.target, 2500)
+        # A 5 Mbit/s link: 70% of it, never above.
+        self.assertEqual(self.report(90, 2000, 0.05, 5000, 1.0), 3126)
+        self.assertEqual(self.report(130, 3000, 0.05, 5000, 1.0), 3500)
+        self.assertEqual(self.report(170, 4000, 0.05, 5000, 1.0), None)
+        self.assertEqual(self.ctl.target, 3500)
+        # The cap falls to 2 Mbit/s: down before anything queues.
+        self.assertEqual(self.report(210, 5000, 0.05, 2000), 1400)
+        self.assertEqual(self.ctl.reason, "bound capacity 2000")
+
+    def aged(self, count, age=0.3, sample=100000, step=0.04):
+        """`count` reports in a row whose acknowledged frame is `age` old, from
+        a receiver whose byte count keeps growing."""
+        out = []
+        for _ in range(count):
+            self.feed()
+            self.now += step
+            self.ctl.report(self.ctl.previous[0] + 40, self.ctl.previous[1] + 1000, age, sample)
+            out.append(self.ctl.poll())
+        return out
+
+    def test_queue_delay_needs_three_reports_and_halves_an_active_sender_only(self):
+        self.feed()
+        self.assertEqual(self.report(50, 1000, 0.05, 100000), None)
+        # One or two old reports are the receiver reporting between frames.
+        self.assertEqual(self.aged(2), [None, None])
+        self.assertEqual(self.aged(1), [1250])
+        self.assertTrue(self.ctl.reason.startswith("cut age 300 ms"))
+        # At most one cut per 300 ms, whatever keeps coming.
+        self.assertEqual(self.aged(1), [None])
+        self.now += 0.3
+        self.assertEqual(self.aged(1), [625])
+        self.now += 0.3
+        self.assertEqual(self.aged(1), [312])
+        self.now += 0.3
+        self.assertEqual(self.aged(1), [300])
+        # A still screen ages the same way but sends nothing: no cut, the
+        # floor does not follow the idle age, and the target may recover.
+        self.now += 5.0
+        self.assertEqual(self.report(5250, 6000, 5.3, 0, 5.0), 376)
+        self.assertEqual(self.ctl.floor, 0.05)
+
+    def test_no_raise_right_after_a_cut_and_never_below_the_floor(self):
+        self.feed()
+        self.assertEqual(self.report(50, 1000, 0.05, 100000), None)
+        self.assertEqual(self.aged(3)[-1], 1250)
+        self.feed()
+        self.assertEqual(self.report(130, 3000, 0.05, 100000, 1.0), None)
+        self.feed()
+        self.assertEqual(self.report(170, 4000, 0.05, 100000, 1.0), 1563)
+        moves = self.aged(8, step=0.5)
+        self.assertEqual(moves, [None, None, 781, 390, 300, None, None, None])
+        self.assertEqual(self.ctl.target, 300)
+        self.assertEqual(self.ctl.poll(), None)
+
+    def test_one_keyframes_worth_of_serialization_is_not_a_backlog(self):
+        # 2 Mbit/s link: a 60 KB keyframe takes 240 ms through it, and the
+        # frames behind it age by as much without anything being wrong.
+        self.feed()
+        self.report(50, 1000, 0.05, 2000)
+        self.assertEqual(self.ctl.target, 1400)
+        self.feed(1, length=60_000)
+        self.assertEqual(self.aged(2, age=0.33, sample=2000), [None, None])
+        # Past the allowance it still takes three in a row.
+        self.assertEqual(self.aged(3, age=0.4, sample=2000), [None, None, 700])
+        # The allowance follows the frames: two seconds without a big one and
+        # a 300 ms age is past the floor by 250 ms again.
+        self.now += 2.0
+        self.feed()
+        self.assertEqual(self.report(290, 5000, 0.05, 2000), 876)
+        self.assertEqual(self.aged(3, age=0.3, sample=2000), [None, None, 438])
+
+    def test_new_receiver_resets_floor_and_link(self):
+        self.feed()
+        self.assertEqual(self.report(50, 1000, 0.05, 2000), 1400)
+        self.assertEqual(self.report(90, 2000, 0.05, 2000), None)
+        self.assertEqual(self.ctl.target, 1400)
+        # Fewer bytes or an earlier clock: the reports come from a new viewer.
+        self.assertEqual(self.report(10, 100, 0.4, 0), None)
+        self.assertIsNone(self.ctl.capacity)
+        self.assertEqual(self.ctl.floor, 0.4)
+        self.assertEqual(self.ctl.bound(), 8000)
+        self.feed()
+        self.assertEqual(self.report(50, 200, 0.4, 0, 1.0), 1751)
+        for bad in (299, 50001):
+            with self.assertRaises(ValueError):
+                Budget(bad)

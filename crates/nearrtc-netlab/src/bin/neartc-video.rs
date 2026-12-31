@@ -229,7 +229,11 @@ fn send(
             }
         }
         // Spread large IDRs across part of a 60 Hz frame. Enqueuing a full
-        // access unit in one burst can overflow both kernel receive queues.
+        // access unit in one burst can overflow both kernel receive queues —
+        // and every queue on a link slower than the burst: so once the receiver
+        // has seen a train arrive, spread over the time twice that rate needs.
+        // The shaper then drains at its own pace and half the frame at most
+        // waits there, while the receiver keeps measuring the link, not us.
         let start = Instant::now();
         let stride = if balanced {
             balanced_stride(size)
@@ -249,13 +253,22 @@ fn send(
             parity.truncate(1);
         }
         let total = chunks + parity.len();
+        let mut kbps = 0;
+        for path in sockets.iter() {
+            kbps = kbps.max(path.link_kbps());
+        }
+        let spread_us = if kbps > 0 {
+            ((size as u64 + 41 * total as u64) * 4000 / kbps as u64).clamp(8_000, 150_000)
+        } else {
+            8_000
+        };
         for (i, chunk) in frame
             .chunks(stride)
             .chain(parity.iter().map(Vec::as_slice))
             .enumerate()
         {
             if i > 0 && i % 8 == 0 {
-                let due = Duration::from_micros((8_000 * i / total) as u64);
+                let due = Duration::from_micros((spread_us * i as u64 / total as u64) as u64);
                 std::thread::sleep(due.saturating_sub(start.elapsed()));
             }
             let shard = if i < chunks {

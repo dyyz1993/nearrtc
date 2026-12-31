@@ -5,9 +5,13 @@ import socket
 import struct
 import sys
 import unittest
+from types import SimpleNamespace
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from resumption import (
     ENTRY,
+    HEADER,
     KEYFRAME,
     LIMIT,
     RECORD,
@@ -170,6 +174,84 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
         write_record(source, True, b"idr")
         with self.assertRaises(OSError):
             await stream_records(Fake(), source, io.BytesIO(), asyncio.Event(), worker)
+
+
+class SentHookTests(unittest.IsolatedAsyncioTestCase):
+    async def test_each_access_unit_handed_to_the_worker_reaches_the_controller(self):
+        sent = []
+        tx = Endpoint(b"", None, True, None, protect="replay", on_sent=sent.append)
+        tx.ready.set()
+        tx.num = 0
+        tx.cipher = AESGCM(bytes(32))
+
+        class Pipe:
+            def __init__(self, fail=False):
+                self.fail = fail
+                self.written = []
+
+            def write(self, data):
+                if self.fail:
+                    raise BrokenPipeError
+                self.written.append(len(data))
+
+            async def drain(self):
+                pass
+
+        tx.proc = SimpleNamespace(stdin=Pipe(), returncode=None)
+        self.assertTrue(await tx.send(0, True, b"\x00\x00\x00\x01key"))
+        self.assertTrue(await tx.send(1, False, b"\x00\x00\x00\x01delta"))
+        # The encrypted unit's size (nonce, tag, header, payload), no framing bits.
+        self.assertEqual(sent, [12 + 16 + HEADER.size + 7, 12 + 16 + HEADER.size + 9])
+        # 4-byte length, nonce, tag, header, payload.
+        self.assertEqual(tx.proc.stdin.written, [4 + 12 + 16 + HEADER.size + 7, 4 + 12 + 16 + HEADER.size + 9])
+        tx.proc = SimpleNamespace(stdin=Pipe(fail=True), returncode=None)
+        self.assertFalse(await tx.send(2, False, b"\x00\x00\x00\x01delta"))
+        self.assertEqual(len(sent), 2)
+
+
+    async def test_worker_gets_report_and_pace_from_the_endpoint(self):
+        seen = []
+
+        class In:
+            def write(self, data):
+                pass
+
+            async def drain(self):
+                pass
+
+        class Out:
+            async def read(self, count=None):
+                return b""
+
+        class Proc:
+            stdin, stdout = In(), Out()
+            stderr = None
+            returncode = None
+
+            def kill(self):
+                self.returncode = -9
+
+            async def wait(self):
+                return self.returncode
+
+        async def spawn(*args, **kwargs):
+            seen.append(kwargs.get("env"))
+            return Proc()
+
+        original = asyncio.create_subprocess_exec
+        asyncio.create_subprocess_exec = spawn
+        try:
+            plain = Endpoint(b"", None, True, ("127.0.0.1", 45780), protect="replay")
+            await plain.start(b"\x00" * 32, ("127.0.0.1", 1))
+            await plain.stop()
+            paced = Endpoint(b"", None, True, ("127.0.0.1", 45780), protect="replay", on_report=lambda *args: None, pace=True)
+            await paced.start(b"\x00" * 32, ("127.0.0.1", 1))
+            await paced.stop()
+        finally:
+            asyncio.create_subprocess_exec = original
+        self.assertIsNone(seen[0])
+        self.assertEqual(seen[1]["NEARRTC_REPORT"], "1")
+        self.assertEqual(seen[1]["NEARRTC_PACE"], "1")
 
 
 @unittest.skipUnless(BINARY.exists(), "release worker not built")

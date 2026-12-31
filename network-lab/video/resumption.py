@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import hmac
 import json
+import math
 import os
 import signal
 import socket
@@ -204,6 +205,8 @@ class Endpoint:
         on_frame=None,
         on_refresh=None,
         on_report=None,
+        on_sent=None,
+        pace=False,
         protect=False,
         event=None,
         binary=BINARY,
@@ -215,6 +218,9 @@ class Endpoint:
         self.binary = binary
         self.protect = protect
         self.on_report = on_report
+        self.on_sent = on_sent
+        # NEARRTC_PACE: the worker spreads each frame over the measured link.
+        self.pace = pace
         self.sent_at = {}
         self.repaired = 0
         self.proc = self.reader = self.epoch = None
@@ -259,13 +265,20 @@ class Endpoint:
             "replay": "protect-replay",
             "latest": "protect-replay",
         }[self.protect]
+        env = None
+        if self.on_report or self.pace:
+            env = dict(os.environ)
+            if self.on_report:
+                env["NEARRTC_REPORT"] = "1"
+            if self.pace:
+                env["NEARRTC_PACE"] = "1"
         proc = await asyncio.create_subprocess_exec(
             self.binary,
             mode if self.sender else "recv-managed",
             "1000000",
             display(self.local),
             display(peer),
-            env={**os.environ, "NEARRTC_REPORT": "1"} if self.on_report else None,
+            env=env,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -421,6 +434,8 @@ class Endpoint:
                 self.motion_run = 0 if key or hold else self.motion_run + 1
             proc.stdin.write(struct.pack("!I", length) + body)
             await proc.stdin.drain()
+            if self.on_sent:
+                self.on_sent(len(body))
         except (BrokenPipeError, ConnectionResetError):
             return False
         if self.proc is not proc:
@@ -558,6 +573,18 @@ async def main():
         "(same syntax as the two-host bench); the worker and the viewer's relay only talk to it",
     )
     p.add_argument(
+        "--rate-control",
+        type=int,
+        metavar="KBPS",
+        help="sender with --avcc: pick the encoder's bitrate from the receiver reports, up to this ceiling; "
+        "the target comes back as 'B <kbps>' lines on stdout (it starts at --start-kbps)",
+    )
+    p.add_argument(
+        "--start-kbps",
+        type=int,
+        help="sender with --rate-control: target until the reports move it (default 2500)",
+    )
+    p.add_argument(
         "--records",
         action="store_true",
         help="viewer: stdout records '!IB' + access unit instead of the bare stream",
@@ -619,6 +646,18 @@ async def main():
         p.error("--avcc is a sender input: no other input or protection option, --arm picks the arm")
     if (args.arm or args.shape) and not args.avcc:
         p.error("--arm and --shape go with the sender's --avcc")
+    if (args.rate_control is not None or args.start_kbps is not None) and not args.avcc:
+        p.error("--rate-control and --start-kbps go with the sender's --avcc")
+    budget = None
+    if args.rate_control is not None:
+        from refine import Budget
+
+        try:
+            budget = Budget(args.rate_control, start_kbps=args.start_kbps or 2500)
+        except ValueError as error:
+            p.error(f"--rate-control: {error}")
+        if args.start_kbps is not None and not 300 <= args.start_kbps <= args.rate_control:
+            p.error("--start-kbps must be 300..the --rate-control ceiling")
     if args.records and args.role != "viewer":
         p.error("--records is a viewer output")
     if args.role != "sender" and (args.protect or args.adaptive_i420 or args.desktop_i420):
@@ -677,14 +716,18 @@ async def main():
             args.directory,
             args.role == "sender",
             args.local,
+            pace=budget is not None,
             shape=shape,
             on_frame=receive,
             protect=protection,
-            on_report=controller.report
+            on_report=budget.report
+            if budget
+            else controller.report
             if controller
             else motion.report
             if args.adaptive_i420 or (args.desktop_i420 and not args.desktop_kbps)
             else None,
+            on_sent=budget.sent if budget else None,
             on_refresh=refresh.set
             if args.adaptive_i420 or args.desktop_i420 or args.avcc
             else None,
@@ -705,6 +748,25 @@ async def main():
                 if endpoint.forwarder:
                     endpoint.event("shaper-stats " + json.dumps(dict(endpoint.forwarder.stats(), shape=str(shape))))
 
+            async def budget_lines():
+                ticks = 0
+                while True:
+                    await asyncio.sleep(0.25)
+                    kbps = budget.poll()
+                    if kbps:
+                        endpoint.event(f"budget {kbps} kbps: {budget.reason}")
+                        out = sys.stdout.buffer
+                        out.write(f"B {kbps}\n".encode())
+                        out.flush()
+                    # Twice a second, what the controller sees: the inputs to
+                    # the next decision, for reading a limit cycle afterwards.
+                    ticks += 1
+                    if ticks % 2 == 0:
+                        endpoint.event(
+                            f"budget-state age_ms={budget.last_age * 1000:.0f} floor_ms={budget.floor * 1000 if budget.floor < math.inf else -1:.0f} "
+                            f"sample={budget.last_sample} capacity={budget.capacity} hot={budget.hot} target={budget.target}"
+                        )
+
             main_task = asyncio.current_task()
 
             def stop(*_):
@@ -715,12 +777,15 @@ async def main():
             with suppress(NotImplementedError, AttributeError):
                 loop.add_signal_handler(signal.SIGTERM, stop)
                 loop.add_signal_handler(signal.SIGINT, stop)
+            poller = asyncio.create_task(budget_lines()) if budget else None
             worker = asyncio.create_task(endpoint.run())
+            tasks = [worker] + ([poller] if poller else [])
             try:
                 await stream_records(endpoint, sys.stdin.buffer, sys.stdout.buffer, refresh, worker)
             finally:
-                worker.cancel()
-                await asyncio.gather(worker, return_exceptions=True)
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
                 shaper_stats()
                 endpoint.close()
         else:
