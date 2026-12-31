@@ -9,6 +9,7 @@ import NearRTCWires
 //                --directory <ip:port> --local <ip:port> [--input-port 45790]
 //                [--kbps 8000] [--fps 30] [--width 1920] [--animate] [--exclude-app NearRTCViewer]
 //                [--source synthetic --height 1080] [--log-file <path>] [--probe-window never]
+//                [--shape 'delay=0,loss=1,rate=1000,queue=230'] [--arm quick|replay|latest]   (two-host runs)
 //
 // `--source synthetic` needs no permissions: drawn frames go through the same
 // encoder and transport, and viewer clicks flip the probe block in the frames.
@@ -61,10 +62,13 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         let probeView = probe?.contentView as? ProbeView
         do {
+            var extra: [String] = []
+            if let shape = options.string("shape") { extra += ["--shape", shape] }
+            if let arm = options.string("arm") { extra += ["--arm", arm] }
             let supervisor = try Supervisor(
                 python: settings.python,
                 script: settings.lab + "/resumption.py",
-                directory: settings.directory, local: settings.local, keyHex: settings.keyHex
+                directory: settings.directory, local: settings.local, keyHex: settings.keyHex, extra: extra
             )
             supervisor.onKeyframeRequest = { [weak self] in
                 log("keyframe request")

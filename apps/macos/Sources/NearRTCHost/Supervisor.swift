@@ -15,9 +15,10 @@ final class Supervisor {
     private(set) var sentFrames = 0
     private(set) var sentBytes = 0
 
-    init(python: String, script: String, directory: String, local: String, keyHex: String) throws {
+    /// `extra`: more sender options after `--avcc`, e.g. `--shape …` / `--arm …`.
+    init(python: String, script: String, directory: String, local: String, keyHex: String, extra: [String] = []) throws {
         process.executableURL = URL(fileURLWithPath: python)
-        process.arguments = ["-B", script, "sender", directory, "--local", local, "--avcc"]
+        process.arguments = ["-B", script, "sender", directory, "--local", local, "--avcc"] + extra
         var environment = ProcessInfo.processInfo.environment
         environment["NEARRTC_PAIR_KEY"] = keyHex
         process.environment = environment

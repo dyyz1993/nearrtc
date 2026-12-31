@@ -7,12 +7,15 @@ network with a unique random secret per authorized pairing. No media is relayed.
 import argparse
 import asyncio
 import hmac
+import json
 import os
+import signal
 import socket
 import struct
 import sys
 import time
 from contextlib import suppress
+from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -441,6 +444,30 @@ def fine_timer():
         ctypes.windll.winmm.timeBeginPeriod(1)
 
 
+class ShapedEndpoint(Endpoint):
+    """Sender whose datagrams pass through a local forwarder before the peer
+    (the two-host bench's shaper, `multihost/shaper.py`). The forwarder exists
+    before "hello"; the viewer's relay address is only known once the directory
+    pairs the two, which is when start() fills it in."""
+
+    def __init__(self, *args, shape=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.shape = shape
+        self.forwarder = None
+
+    async def start(self, epoch, peer):
+        await self.stop()
+        if self.forwarder:
+            self.forwarder.dest = peer
+            peer = self.forwarder.address
+        await super().start(epoch, peer)
+
+    def close(self):
+        if self.forwarder:
+            self.forwarder.close()
+            self.forwarder = None
+
+
 async def main():
     fine_timer()
     p = argparse.ArgumentParser(description=__doc__)
@@ -518,7 +545,17 @@ async def main():
         "--avcc",
         action="store_true",
         help="sender: stdin records '!IB' + access unit from a hardware encoder (bit 0 = keyframe); "
-        "IDR requests come back as 'K' lines on stdout; uses the replay arm",
+        "IDR requests come back as 'K' lines on stdout; uses the replay arm unless --arm says otherwise",
+    )
+    p.add_argument(
+        "--arm",
+        choices=("quick", "replay", "latest"),
+        help="sender with --avcc: protection arm (default replay), the same arms as the lab bench",
+    )
+    p.add_argument(
+        "--shape",
+        help="sender: user-space path shaper on this host, e.g. 'delay=0,loss=1,rate=1000,queue=230' "
+        "(same syntax as the two-host bench); the worker and the viewer's relay only talk to it",
     )
     p.add_argument(
         "--records",
@@ -570,8 +607,18 @@ async def main():
         p.error("desktop video budget out of range")
     if args.reserve and not args.adaptive_i420:
         p.error("--reserve requires --adaptive-i420")
-    if args.avcc and (args.role != "sender" or args.adaptive_i420 or args.desktop_i420 or args.protect):
-        p.error("--avcc is a sender input and takes no other input or protection option")
+    if args.avcc and (
+        args.role != "sender"
+        or args.adaptive_i420
+        or args.desktop_i420
+        or args.protect
+        or args.desktop_quick
+        or args.desktop_replay
+        or args.desktop_latest
+    ):
+        p.error("--avcc is a sender input: no other input or protection option, --arm picks the arm")
+    if (args.arm or args.shape) and not args.avcc:
+        p.error("--arm and --shape go with the sender's --avcc")
     if args.records and args.role != "viewer":
         p.error("--records is a viewer output")
     if args.role != "sender" and (args.protect or args.adaptive_i420 or args.desktop_i420):
@@ -601,7 +648,7 @@ async def main():
             motion = Motion(live=True, reserve=args.reserve)
         protection = args.protect
         if args.avcc:
-            protection = "replay"
+            protection = args.arm or "replay"
         elif controller:
             protection = (
                 "latest"
@@ -616,11 +663,21 @@ async def main():
             protection = "balanced"
         elif args.protect and args.desktop_settle:
             protection = "light"
-        endpoint = Endpoint(
+        shape = None
+        if args.shape:
+            sys.path.insert(0, str(Path(__file__).resolve().parent / "multihost"))
+            from shaper import Forwarder, Shape
+
+            try:
+                shape = Shape.parse(args.shape)
+            except ValueError as error:
+                p.error(f"--shape: {error}")
+        endpoint = ShapedEndpoint(
             secret,
             args.directory,
             args.role == "sender",
             args.local,
+            shape=shape,
             on_frame=receive,
             protect=protection,
             on_report=controller.report
@@ -635,12 +692,33 @@ async def main():
         if args.role == "viewer":
             await endpoint.run()
         elif args.avcc:
+            if shape:
+                endpoint.forwarder = Forwarder(shape, endpoint.local)
+                forwarder_at = await endpoint.forwarder.bind()
+                endpoint.event(f"shaper {shape} forwarder {display(forwarder_at)}")
+
+            def shaper_stats():
+                if endpoint.forwarder:
+                    endpoint.event("shaper-stats " + json.dumps(dict(endpoint.forwarder.stats(), shape=str(shape))))
+
+            main_task = asyncio.current_task()
+
+            def stop(*_):
+                # Cancel the main task so the finally below prints the counters.
+                main_task.cancel()
+
+            loop = asyncio.get_running_loop()
+            with suppress(NotImplementedError, AttributeError):
+                loop.add_signal_handler(signal.SIGTERM, stop)
+                loop.add_signal_handler(signal.SIGINT, stop)
             worker = asyncio.create_task(endpoint.run())
             try:
                 await stream_records(endpoint, sys.stdin.buffer, sys.stdout.buffer, refresh, worker)
             finally:
                 worker.cancel()
                 await asyncio.gather(worker, return_exceptions=True)
+                shaper_stats()
+                endpoint.close()
         else:
             import av
 
@@ -690,4 +768,8 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except asyncio.CancelledError:
+        # A SIGTERM / SIGINT the sender turned into an orderly shutdown.
+        pass
