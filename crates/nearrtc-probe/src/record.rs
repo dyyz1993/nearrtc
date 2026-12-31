@@ -57,9 +57,11 @@ impl Decrypt {
         let number: [u8; 4] = record[..4].try_into().unwrap();
         let nonce: [u8; NONCE] = record[8..20].try_into().unwrap();
         let mut body = record[20..].to_vec();
-        let plain = self
-            .key
-            .open_in_place(Nonce::assume_unique_for_key(nonce), Aad::from(&number[..]), &mut body)?;
+        let plain = self.key.open_in_place(
+            Nonce::assume_unique_for_key(nonce),
+            Aad::from(&number[..]),
+            &mut body,
+        )?;
         let index = u32::from_be_bytes(plain[..4].try_into().unwrap());
         let flags = plain[4];
         let keyframe = flags & KEYFRAME != 0;
@@ -206,6 +208,9 @@ mod tests {
             decrypt.hold(&frame(ECO | AUTO | QUICK | REPLAY | DELAYED)),
             Some(1 << 31 | 1 << 30 | 1 << 29 | 1 << 28)
         );
-        assert_eq!(decrypt.hold(&frame(ECO | HOLD | AUTO | QUICK)), Some(1 << 31 | 1 << 30 | 1));
+        assert_eq!(
+            decrypt.hold(&frame(ECO | HOLD | AUTO | QUICK)),
+            Some(1 << 31 | 1 << 30 | 1)
+        );
     }
 }

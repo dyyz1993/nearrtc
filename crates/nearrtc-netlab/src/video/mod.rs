@@ -116,10 +116,10 @@ struct Frame {
 pub(crate) mod diagonal;
 pub(crate) mod fec;
 pub mod path;
-pub(crate) mod replay;
-pub(crate) mod temporal;
 pub mod receive;
+pub(crate) mod replay;
 pub mod send;
+pub(crate) mod temporal;
 
 pub use path::Path;
 pub use receive::{receive, Events, Receiver};

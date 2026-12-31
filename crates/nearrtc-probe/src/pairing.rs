@@ -38,7 +38,10 @@ fn invalid(message: &'static str) -> io::Error {
 
 /// `ring` keeps its failure reasons to itself.
 fn ring_failed() -> io::Error {
-    io::Error::new(io::ErrorKind::Other, "ring rejected the key or the entropy source")
+    io::Error::new(
+        io::ErrorKind::Other,
+        "ring rejected the key or the entropy source",
+    )
 }
 
 fn pack_entry(role: u8, boot: &[u8; 16], ip: Ipv4Addr, port: u16) -> [u8; ENTRY] {
@@ -102,13 +105,7 @@ pub fn query(
     // alone would hash the bare message.
     let mut proof = b"nearrtc/resume/v1/answer".to_vec();
     proof.extend_from_slice(&signed);
-    if hmac::verify(
-        &hmac::Key::new(hmac::HMAC_SHA256, secret),
-        &proof,
-        &tag,
-    )
-    .is_err()
-    {
+    if hmac::verify(&hmac::Key::new(hmac::HMAC_SHA256, secret), &proof, &tag).is_err() {
         return Err(invalid("unauthenticated directory response"));
     }
     if answer.iter().all(|&byte| byte == 0) {
@@ -161,12 +158,7 @@ mod tests {
 
     #[test]
     fn entry_is_role_boot_address_port() {
-        let entry = pack_entry(
-            1,
-            &[9u8; 16],
-            Ipv4Addr::new(192, 168, 0, 18),
-            45782,
-        );
+        let entry = pack_entry(1, &[9u8; 16], Ipv4Addr::new(192, 168, 0, 18), 45782);
         assert_eq!(entry.len(), ENTRY);
         assert_eq!(entry[0], 1);
         assert_eq!(&entry[17..21], &[192, 168, 0, 18]);

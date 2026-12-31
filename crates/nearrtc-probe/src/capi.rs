@@ -36,7 +36,12 @@ unsafe fn text(pointer: *const c_char) -> Option<String> {
 fn parse(text: Option<String>, what: &str) -> io::Result<SocketAddr> {
     text.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("missing {what}")))?
         .parse()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, format!("{what} must be ip:port")))
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{what} must be ip:port"),
+            )
+        })
 }
 
 /// Copies `text` into `buffer` and returns its length; `TOO_SMALL` leaves
@@ -69,11 +74,17 @@ pub extern "C" fn nearrtc_probe_start(
 ) -> i32 {
     let (key, directory, local) = unsafe { (text(pair_key_hex), text(directory), text(local)) };
     let result = (|| -> io::Result<bool> {
-        let hex = key.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing pair key"))?;
+        let hex =
+            key.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing pair key"))?;
         let secret: [u8; 32] = (0..32)
             .map(|i| u8::from_str_radix(hex.get(i * 2..i * 2 + 2).unwrap_or(""), 16))
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "pair key must be 64 hex characters"))?
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "pair key must be 64 hex characters",
+                )
+            })?
             .try_into()
             .unwrap();
         let directory = parse(directory, "directory")?;
@@ -82,7 +93,11 @@ pub extern "C" fn nearrtc_probe_start(
         if slot.is_some() {
             return Ok(false);
         }
-        *slot = Some(Viewer::start(Config { secret, directory, local })?);
+        *slot = Some(Viewer::start(Config {
+            secret,
+            directory,
+            local,
+        })?);
         Ok(true)
     })();
     match result {

@@ -26,7 +26,12 @@ fn text(env: &mut JNIEnv, value: JString) -> Option<String> {
 fn parse(text: Option<String>, what: &str) -> io::Result<SocketAddr> {
     text.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("missing {what}")))?
         .parse()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, format!("{what} must be ip:port")))
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{what} must be ip:port"),
+            )
+        })
 }
 
 fn start(key: Vec<u8>, directory: Option<String>, local: Option<String>) -> io::Result<bool> {
@@ -151,10 +156,7 @@ pub extern "system" fn Java_nearrtc_probe_Transport_status<'local>(
 /// `stop()`: halts the receiver and the pairing loop; the UDP port is free
 /// when this returns.
 #[no_mangle]
-pub extern "system" fn Java_nearrtc_probe_Transport_stop(
-    _env: JNIEnv,
-    _class: JClass,
-) {
+pub extern "system" fn Java_nearrtc_probe_Transport_stop(_env: JNIEnv, _class: JClass) {
     if let Some(mut viewer) = VIEWER.lock().unwrap().take() {
         viewer.stop();
     }

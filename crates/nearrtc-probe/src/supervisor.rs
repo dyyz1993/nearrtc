@@ -4,11 +4,11 @@
 //! changes. Frames wait in a bounded queue for the app's decoder thread.
 use crate::pairing;
 use crate::record::{Decrypt, Frame};
-use std::sync::mpsc::TrySendError;
 use nearrtc_netlab::video::{self, Events, Path};
 use std::io::{self, Write};
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::TrySendError;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -246,10 +246,16 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(config: &Config, epoch: [u8; 32], peer: SocketAddr, shared: &Arc<Shared>) -> io::Result<Worker> {
+    fn start(
+        config: &Config,
+        epoch: [u8; 32],
+        peer: SocketAddr,
+        shared: &Arc<Shared>,
+    ) -> io::Result<Worker> {
         let media_key = pairing::mac(&config.secret, b"media", &epoch);
         let secret = pairing::transport_secret(&media_key);
-        let decrypt = Decrypt::new(&media_key).map_err(|_| invalid("ring rejected the media key"))?;
+        let decrypt =
+            Decrypt::new(&media_key).map_err(|_| invalid("ring rejected the media key"))?;
         let socket = UdpSocket::bind(config.local)?;
         // A large IDR may be several hundred datagrams (the worker's 2 MiB).
         socket2::SockRef::from(&socket).set_recv_buffer_size(2 * 1024 * 1024)?;
@@ -297,7 +303,11 @@ impl Worker {
 }
 
 /// `SyncSender` has no timed send: poll the queue until the deadline.
-fn send_before(tx: &SyncSender<Frame>, mut frame: Frame, until: Instant) -> Result<(), TrySendError<Frame>> {
+fn send_before(
+    tx: &SyncSender<Frame>,
+    mut frame: Frame,
+    until: Instant,
+) -> Result<(), TrySendError<Frame>> {
     loop {
         match tx.try_send(frame) {
             Ok(()) => return Ok(()),
@@ -488,7 +498,10 @@ mod tests {
         for byte in &stream {
             sink.write_all(&[*byte]).unwrap();
         }
-        assert_eq!((sink.delivered, sink.gated, sink.failed, sink.dropped), (2, 1, 0, 0));
+        assert_eq!(
+            (sink.delivered, sink.gated, sink.failed, sink.dropped),
+            (2, 1, 0, 0)
+        );
         assert!(sink.pending.is_empty());
         let frames: Vec<(u32, Vec<u8>)> = rx.try_iter().map(|f| (f.index, f.unit)).collect();
         assert_eq!(frames, vec![(9, b"IDR".to_vec()), (9, b"P".to_vec())]);

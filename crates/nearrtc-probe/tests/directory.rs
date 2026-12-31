@@ -28,10 +28,20 @@ fn mock_directory(secret: [u8; 32], answer: Vec<u8>) -> SocketAddr {
         stream.read_exact(&mut message).unwrap();
         let mut tag = [0u8; 32];
         stream.read_exact(&mut tag).unwrap();
-        if tag != mac(&secret, b"register", &[challenge.as_slice(), &message].concat()) {
+        if tag
+            != mac(
+                &secret,
+                b"register",
+                &[challenge.as_slice(), &message].concat(),
+            )
+        {
             return;
         }
-        let proof = mac(&secret, b"answer", &[challenge.as_slice(), &message, &answer].concat());
+        let proof = mac(
+            &secret,
+            b"answer",
+            &[challenge.as_slice(), &message, &answer].concat(),
+        );
         stream.write_all(&answer).unwrap();
         stream.write_all(&proof).unwrap();
     });
@@ -57,9 +67,11 @@ fn the_directory_answer_authenticates_with_the_registered_key() {
     assert_eq!(pair.1, "10.0.0.9:45782".parse::<SocketAddr>().unwrap());
     // No host: the all-zero answer is still authenticated, and reads as None.
     let directory = mock_directory([9u8; 32], vec![0u8; 32 + 23]);
-    assert!(nearrtc_probe::pairing::query(&secret, directory, &[7u8; 16], &local)
-        .unwrap()
-        .is_none());
+    assert!(
+        nearrtc_probe::pairing::query(&secret, directory, &[7u8; 16], &local)
+            .unwrap()
+            .is_none()
+    );
     // A directory with another key drops the registration without a word:
     // an error, never an answer.
     let directory = mock_directory([8u8; 32], answer);

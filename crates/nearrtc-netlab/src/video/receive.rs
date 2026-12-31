@@ -1,7 +1,7 @@
 //! In-order reassembly of access units from the authenticated media path.
 use super::{
-    lab, balanced_stride, diagonal, fec, replay, temporal, Frame, BALANCED, CHUNK, HEADER, MAX_FRAME,
-    MEDIA_IDLE, WINDOW, Path,
+    balanced_stride, diagonal, fec, lab, replay, temporal, Frame, Path, BALANCED, CHUNK, HEADER,
+    MAX_FRAME, MEDIA_IDLE, WINDOW,
 };
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -23,7 +23,12 @@ pub struct Receiver {
 }
 
 impl Receiver {
-    pub(super) fn ingest(&mut self, wire: &[u8], count: u32, output: &mut impl Write) -> io::Result<()> {
+    pub(super) fn ingest(
+        &mut self,
+        wire: &[u8],
+        count: u32,
+        output: &mut impl Write,
+    ) -> io::Result<()> {
         if wire.len() <= HEADER || wire.len() > HEADER + CHUNK {
             return Ok(());
         }

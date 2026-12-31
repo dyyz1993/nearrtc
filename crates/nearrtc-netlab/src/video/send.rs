@@ -1,7 +1,7 @@
 //! Sender: fragments, parity and pacing for one access unit stream.
 use super::{
-    check, metric, balanced_stride, diagonal, fec, temporal, Recovery, BALANCED, CHUNK, HEADER, MAX_FRAME,
-    Path,
+    balanced_stride, check, diagonal, fec, metric, temporal, Path, Recovery, BALANCED, CHUNK,
+    HEADER, MAX_FRAME,
 };
 use nearrtc_core::{PathState, TrafficClass};
 use nearrtc_scheduler::{HealthConfig, HealthTracker, ModeScheduler, SchedulingMode};
