@@ -14,6 +14,10 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     var onFrame: ((Data, Bool) -> Void)?
     /// Set by the transport; the next frame is forced to be an IDR.
     var forceKeyframe = false
+    /// Keyframes (forced or periodic) at most this far apart: a receiver under
+    /// loss asks again and again, and a storm of IDRs is itself congestion.
+    var minKeyframeInterval = 0.5
+    private var lastKeyframeAt = -1.0
     private(set) var width = 0
     private(set) var height = 0
     private(set) var hardware = false
@@ -161,8 +165,12 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
             lumaChecked = true
             log("capture-luma \(String(format: "%.3f", Self.averageLuma(pixelBuffer)))")
         }
-        let key = forceKeyframe
-        forceKeyframe = false
+        let now = monotonic()
+        let key = forceKeyframe && (lastKeyframeAt < 0 || now - lastKeyframeAt >= minKeyframeInterval)
+        if key {
+            forceKeyframe = false
+            lastKeyframeAt = now
+        }
         pending += 1
         sequence += 1
         let properties = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary : nil
@@ -181,6 +189,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
                     self.silent += 1
                     return
                 }
+                if key { self.lastKeyframeAt = monotonic() }
                 self.onFrame?(unit, key)
             }
         if status != noErr {
