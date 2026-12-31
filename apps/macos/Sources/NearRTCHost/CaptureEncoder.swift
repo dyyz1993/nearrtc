@@ -4,10 +4,10 @@ import Foundation
 import ScreenCaptureKit
 import VideoToolbox
 
-/// ScreenCaptureKit frames straight into a VideoToolbox H.264 session. Every
-/// encoded access unit leaves as AVCC bytes (4-byte length prefixes) with its
-/// keyframe bit; keyframes carry SPS/PPS in front so the viewer can build a
-/// format description from the stream alone.
+/// ScreenCaptureKit frames (or a synthetic source) straight into a VideoToolbox
+/// H.264 session. Every encoded access unit leaves as AVCC bytes (4-byte length
+/// prefixes) with its keyframe bit; keyframes carry SPS/PPS in front so the viewer
+/// can build a format description from the stream alone.
 final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     /// (access unit, keyframe) on the encode queue, in capture order.
     var onFrame: ((Data, Bool) -> Void)?
@@ -19,6 +19,8 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Windows of this application name are left out of the capture, so a
     /// viewer on the same machine does not feed the stream back into itself.
     var excludeApp: String?
+    /// Drawn frames instead of the screen when started with `startSynthetic`.
+    private(set) var synthetic: SyntheticSource?
 
     private var session: VTCompressionSession?
     private var stream: SCStream?
@@ -27,14 +29,15 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     private let queue = DispatchQueue(label: "neartc.capture", qos: .userInteractive)
     private var pending = 0
     private var sequence: Int64 = 0
+    private var lumaChecked = false
 
-    func start(width wanted: Int, fps: Int, kbps: Int) async throws {
+    /// The screen, scaled to `wanted` pixels wide.
+    func startCapture(width wanted: Int, fps: Int, kbps: Int) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard let display = content.displays.first else { throw Failure("no display to capture") }
         self.display = display
         let height = wanted * display.height / display.width
-        self.width = wanted
-        self.height = height
+        try prepare(width: wanted, height: height, kbps: kbps)
         let configuration = SCStreamConfiguration()
         configuration.width = wanted
         configuration.height = height
@@ -49,8 +52,22 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
         self.stream = stream
-        try makeSession(kbps: kbps)
         log("capture \(wanted)x\(height) \(fps) fps target \(kbps) kbps encoder=\(hardware ? "hardware" : "software")")
+    }
+
+    /// No permissions needed: the same encoder fed by drawn frames.
+    func startSynthetic(width: Int, height: Int, fps: Int, kbps: Int) throws {
+        try prepare(width: width, height: height, kbps: kbps)
+        let source = try SyntheticSource(width: width, height: height)
+        source.onFrame = { [weak self] buffer in self?.submit(buffer, time: CMTime(seconds: monotonic(), preferredTimescale: 1_000_000_000)) }
+        source.start(fps: fps)
+        synthetic = source
+        log("synthetic \(width)x\(height) \(fps) fps target \(kbps) kbps encoder=\(hardware ? "hardware" : "software")")
+    }
+
+    func stop() {
+        synthetic?.stop()
+        if let stream { Task { try? await stream.stopCapture() } }
     }
 
     /// Call every few seconds: windows of the excluded app come and go.
@@ -68,7 +85,9 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         return content.windows.filter { $0.owningApplication?.applicationName == app }
     }
 
-    private func makeSession(kbps: Int) throws {
+    private func prepare(width: Int, height: Int, kbps: Int) throws {
+        self.width = width
+        self.height = height
         var session: VTCompressionSession?
         let attributes = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA] as CFDictionary
         let status = VTCompressionSessionCreate(
@@ -103,20 +122,27 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         throw Failure("VideoToolbox status \(status)")
     }
 
-    // MARK: SCStreamOutput
+    // MARK: frames
 
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, let session, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+    /// One BGRA frame in, one access unit out through `onFrame` (encode queue).
+    func submit(_ pixelBuffer: CVPixelBuffer, time: CMTime) {
+        guard let session else { return }
         // Never let the encoder queue grow: if two frames are still being
         // encoded, this one is already stale for a live desktop.
         guard pending < 2 else { return }
+        if !lumaChecked {
+            // A capture that is not allowed can deliver frames that are all
+            // black; that is not a working capture, so say so once.
+            lumaChecked = true
+            log("capture-luma \(String(format: "%.3f", Self.averageLuma(pixelBuffer)))")
+        }
         let key = forceKeyframe
         forceKeyframe = false
         pending += 1
         sequence += 1
         let properties = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary : nil
         let status = VTCompressionSessionEncodeFrame(
-            session, imageBuffer: pixelBuffer, presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
+            session, imageBuffer: pixelBuffer, presentationTimeStamp: time,
             duration: .invalid, frameProperties: properties, infoFlagsOut: nil
         ) { [weak self] status, _, sampleBuffer in
                 guard let self else { return }
@@ -133,6 +159,34 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
             pending -= 1
             log("encode submit status \(status)")
         }
+    }
+
+    /// Mean of the B, G, R bytes over a sparse grid: 0 is black, 1 is white.
+    nonisolated static func averageLuma(_ buffer: CVPixelBuffer) -> Double {
+        guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return -1 }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 0) else { return -1 }
+        let width = CVPixelBufferGetWidthOfPlane(buffer, 0), height = CVPixelBufferGetHeightOfPlane(buffer, 0)
+        let pixels = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0) / 4
+        let bytes = base.assumingMemoryBound(to: UInt8.self)
+        var total = 0.0
+        var count = 0
+        for y in stride(from: 0, to: height, by: max(1, height / 60)) {
+            for x in stride(from: 0, to: width, by: max(1, width / 60)) {
+                let offset = y * pixels * 4 + x * 4
+                let blue = Double(bytes[offset]), green = Double(bytes[offset + 1]), red = Double(bytes[offset + 2])
+                total += (blue + green + red) / 765.0
+                count += 1
+            }
+        }
+        return count > 0 ? total / Double(count) : -1
+    }
+
+    // MARK: SCStreamOutput
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        submit(pixelBuffer, time: CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {

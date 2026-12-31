@@ -14,6 +14,9 @@ final class InputServer {
     var screenSize: () -> (Int, Int) = { (0, 0) }
     private(set) var trusted = AXIsProcessTrusted()
     private(set) var injected = 0
+    /// Synthetic source: left button downs go to `onVirtualClick` instead of the desktop.
+    var virtualClicks = false
+    var onVirtualClick: (() -> Void)?
 
     func start(port: UInt16) throws {
         let parameters = NWParameters.tcp
@@ -31,7 +34,7 @@ final class InputServer {
         }
         listener.start(queue: queue)
         self.listener = listener
-        log("input server on port \(port), accessibility trusted=\(trusted)")
+        log("input server on port \(port), accessibility trusted=\(trusted)\(virtualClicks ? ", clicks flip the synthetic source" : "")")
     }
 
     private func receive(_ connection: NWConnection, buffer input: Data) {
@@ -52,6 +55,10 @@ final class InputServer {
     }
 
     private func inject(_ event: InputEvent) {
+        if virtualClicks {
+            if event.kind == .button, event.button == 0, event.down != 0 { onVirtualClick?() }
+            return
+        }
         guard trusted else { return }
         let (width, height) = screenSize()
         let point = CGPoint(x: CGFloat(event.x) * CGFloat(width), y: CGFloat(event.y) * CGFloat(height))

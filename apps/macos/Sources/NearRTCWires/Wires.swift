@@ -136,8 +136,23 @@ public func splitAddress(_ text: String) throws -> (String, UInt16) {
     return (String(parts[0]), port)
 }
 
+/// Every log line goes to stderr and, once opened, to a file too: a process
+/// started through LaunchServices (`open -a`) has no terminal to write to.
+public enum LogSink {
+    fileprivate static var handle: FileHandle?
+
+    public static func open(_ path: String) {
+        guard handle == nil else { return }
+        FileManager.default.createFile(atPath: path, contents: nil)
+        handle = try? FileHandle(forWritingTo: URL(fileURLWithPath: path))
+        handle?.seekToEndOfFile()
+    }
+}
+
 public func log(_ text: String) {
-    FileHandle.standardError.write(Data((text + "\n").utf8))
+    let line = Data((text + "\n").utf8)
+    FileHandle.standardError.write(line)
+    LogSink.handle?.write(line)
 }
 
 /// Seconds since boot on the mach clock: the same time base Metal reports

@@ -56,12 +56,18 @@ final class ProbeView: NSView {
     }
 }
 
+/// Centred on the main screen, two fifths of its short side: the probe samples
+/// the surround an eighth of the short side from the centre, so the window has
+/// to reach past that in the captured frame at any scale.
 func makeProbeWindow(animate: Bool) -> NSWindow {
-    let view = ProbeView(frame: NSRect(x: 0, y: 0, width: 480, height: 480))
+    let screen = NSScreen.main?.frame.size ?? NSSize(width: 1920, height: 1080)
+    let side = min(screen.width, screen.height) * 0.4
+    let view = ProbeView(frame: NSRect(x: 0, y: 0, width: side, height: side))
     view.animate = animate
     let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
     window.title = "NearRTC probe target"
     window.contentView = view
+    window.level = .floating
     window.center()
     window.isReleasedWhenClosed = false
     window.orderFrontRegardless()

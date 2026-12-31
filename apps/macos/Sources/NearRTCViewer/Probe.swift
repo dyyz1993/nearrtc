@@ -48,8 +48,10 @@ final class Probe {
         pendingLock.withLock { pending.append((id, sent)) }
     }
 
-    /// Render queue, before the frame goes to the screen: look at a patch
-    /// inside the probe target's centre block (right of the digit).
+    /// Render queue, before the frame goes to the screen: look at a patch in
+    /// the probe target's surround (an eighth of the short side right and below
+    /// the centre), clear of the centre block and its digit whatever the
+    /// capture scale.
     func observe(_ buffer: CVPixelBuffer, sequence: Int) {
         let luma = Self.patchLuma(buffer)
         guard let luma else { return }
@@ -93,8 +95,9 @@ final class Probe {
         let width = CVPixelBufferGetWidthOfPlane(buffer, 0)
         let height = CVPixelBufferGetHeightOfPlane(buffer, 0)
         let bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
-        let originX = width / 2 + width / 16
-        let originY = height / 2 + height / 16
+        let short = min(width, height)
+        let originX = width / 2 + short / 8
+        let originY = height / 2 + short / 8
         let pixels = bytesPerRow / 4
         let bytes = base.assumingMemoryBound(to: UInt8.self)
         var total = 0.0

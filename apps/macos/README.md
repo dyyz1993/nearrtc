@@ -47,21 +47,52 @@ NearRTCViewer --lab <network-lab/video> --key-file ~/.nearrtc-pair.key --directo
 
 `--directory` is the supervisor's rendezvous (TCP); the viewer can host it with
 `--directory-here`. `--animate` keeps the probe window changing at 60 Hz so the
-stream carries steady motion. `--no-probe-window` is implied by
-`--probe-window never`.
+stream carries steady motion. `--probe-window never` skips the probe window.
 
-Logs go to stderr: `host-stats` / `viewer-stats` every 2 s (frames, kbps,
-decode and present times), one `probe` line per measured click, a
-`viewer-summary` line on exit (`median_ms`, `p95_ms`, `max_ms`, `missed`).
+### No permissions yet: synthetic source
+
+`--source synthetic` replaces the screen by drawn frames (same layout as the
+probe window plus a moving bar) through the same encoder, supervisor, worker,
+decoder and Metal window. Viewer clicks flip the probe block inside the frames
+instead of being injected, so the click-to-present chain is still timed — minus
+the host's cursor-to-screen step. Both ends can run on one machine:
+
+```bash
+NearRTCHost --lab … --key-file … --source synthetic --width 1280 --height 720 --kbps 4000 \
+  --directory 127.0.0.1:45780 --local 127.0.0.1:45782 --input-port 45790 --exclude-app NearRTCViewer --animate
+NearRTCViewer --lab … --key-file … --directory-here --directory 127.0.0.1:45780 --local 127.0.0.1:45781 \
+  --input-host 127.0.0.1:45790 --probe 1 --run-seconds 60 --width 640 --window-corner br
+```
+
+Logs go to stderr and, with `--log-file <path>`, to a file as well (needed when
+the app was started through `open -a`): `host pid` first, then `host-stats` /
+`viewer-stats` every 2 s (frames, kbps, decode and present times), one `probe`
+line per measured click, a `viewer-summary` line on exit (`median_ms`,
+`p95_ms`, `max_ms`, `missed`). `capture-luma` is the mean brightness of the
+first captured frame: near 0 means the capture is not really allowed.
 
 ## Permissions
 
 The host needs **Screen Recording** (capture) and **Accessibility** (CGEvent
-posting) for whichever process is responsible for it: launch it from a
-Terminal that already has both, or grant them to the executable. Started from
-ssh it gets neither and logs why; the video side still runs but captures
-nothing useful. The viewer needs no permission: it times presentation from
-Metal's `presentedTime` and reads its probe patch from the decoded frames.
+posting), and macOS grants both to the *responsible process*. A binary started
+from ssh is responsible for itself and gets neither: `startCapture` fails or
+the frames come out black, `accessibility trusted=false` in the log. The way
+out is a bundle LaunchServices starts:
+
+```bash
+apps/macos/make-app-shell.sh apps/macos/.build/release ~/Applications host     # NearRTCHost.app, ad-hoc signed
+open -a ~/Applications/NearRTCHost.app --args --lab … --key-file … --log-file /tmp/nearrtc-host.log …
+```
+
+Grant Screen Recording and Accessibility to `NearRTCHost` in System Settings
+(drag the bundle into the lists if the `+` button asks for an admin password),
+quit it and launch again. Trust the log, not
+`CGPreflightScreenCaptureAccess`: `accessibility trusted=true`, `capture-luma`
+well above 0 and `host-stats kbps` in the expected range mean it works. A
+rebuilt bundle is a new identity (ad-hoc signature) and has to be granted again.
+
+The viewer needs no permission: it times presentation from Metal's
+`presentedTime` and reads its probe patch from the decoded frames.
 
 ## What it measures, what it does not
 
@@ -70,6 +101,8 @@ Metal's `presentedTime` and reads its probe patch from the decoded frames.
   viewer's mach clock. It includes the host app's reaction and the host's
   cursor-to-screen path; it does not separate them.
 - Decode time per frame, arrival-to-present time, received bitrate, drops.
+- With `--source synthetic` the same numbers without the capture and injection
+  steps, so the two runs show what the real desktop path adds.
 - It does not measure host-side encode cost (read that from the host's own
   tools) and does not do NAT traversal, multipath or encryption setup beyond
   what the lab supervisor already does.

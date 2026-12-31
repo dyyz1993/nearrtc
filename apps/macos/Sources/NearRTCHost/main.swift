@@ -8,8 +8,13 @@ import NearRTCWires
 //   NearRTCHost --lab <network-lab/video> --key-file ~/.nearrtc-pair.key \
 //                --directory <ip:port> --local <ip:port> [--input-port 45790]
 //                [--kbps 8000] [--fps 30] [--width 1920] [--animate] [--exclude-app NearRTCViewer]
+//                [--source synthetic --height 1080] [--log-file <path>] [--probe-window never]
+//
+// `--source synthetic` needs no permissions: drawn frames go through the same
+// encoder and transport, and viewer clicks flip the probe block in the frames.
 
 let options = Options(Array(CommandLine.arguments.dropFirst()))
+if let path = options.string("log-file") { LogSink.open(path) }
 
 func fail(_ text: String) -> Never {
     log("NearRTCHost: \(text)")
@@ -34,18 +39,23 @@ do {
     fail("\(error)")
 }
 
-final class HostDelegate: NSObject, NSApplicationDelegate {
+let synthetic = options.string("source") == "synthetic"
+
+/// Main thread only; `@unchecked Sendable` keeps the timer and task closures quiet.
+final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     private let encoder = CaptureEncoder()
     private let input = InputServer()
     private var supervisor: Supervisor?
     private var probe: NSWindow?
     private var stats: Timer?
     private var refilter: Timer?
+    private var limit: Timer?
     private var frames = 0
     private var bytes = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if options.string("probe-window") != "never" {
+        log("host pid \(ProcessInfo.processInfo.processIdentifier) source \(synthetic ? "synthetic" : "screen") \(CommandLine.arguments.dropFirst().joined(separator: " "))")
+        if !synthetic, options.string("probe-window") != "never" {
             probe = makeProbeWindow(animate: options.flags.contains("animate"))
         }
         do {
@@ -64,22 +74,30 @@ final class HostDelegate: NSObject, NSApplicationDelegate {
                 self.frames += 1
                 self.bytes += unit.count
             }
+            input.virtualClicks = synthetic
+            input.onVirtualClick = { [weak self] in self?.encoder.synthetic?.click() }
             try input.start(port: UInt16(options.int("input-port", 45790)))
-            Task {
-                do {
-                    self.encoder.excludeApp = options.string("exclude-app")
-                    try await self.encoder.start(
-                        width: options.int("width", 1920), fps: options.int("fps", 30), kbps: options.int("kbps", 8000)
-                    )
-                    if self.encoder.excludeApp != nil {
-                        self.refilter = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-                            Task { await self?.encoder.refilter() }
+            let width = options.int("width", 1920), fps = options.int("fps", 30), kbps = options.int("kbps", 8000)
+            if synthetic {
+                try encoder.startSynthetic(width: width, height: options.int("height", width * 9 / 16), fps: fps, kbps: kbps)
+                input.screenSize = { (width, options.int("height", width * 9 / 16)) }
+            } else {
+                Task { [weak self] in
+                    guard let self else { return }
+                    do {
+                        self.encoder.excludeApp = options.string("exclude-app")
+                        try await self.encoder.startCapture(width: width, fps: fps, kbps: kbps)
+                        if self.encoder.excludeApp != nil {
+                            self.refilter = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                                guard let self else { return }
+                                Task { await self.encoder.refilter() }
+                            }
                         }
+                        self.input.screenSize = { (self.encoder.width, self.encoder.height) }
+                    } catch {
+                        log("capture failed: \(error) — is Screen Recording allowed for this executable?")
+                        exit(3)
                     }
-                    self.input.screenSize = { (self.encoder.width, self.encoder.height) }
-                } catch {
-                    log("capture failed: \(error) — is Screen Recording allowed for this executable?")
-                    exit(3)
                 }
             }
         } catch {
@@ -87,9 +105,14 @@ final class HostDelegate: NSObject, NSApplicationDelegate {
         }
         stats = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
-            log(String(format: "host-stats frames=%d kbps=%.0f sent=%d injected=%d", self.frames, Double(self.bytes) * 8 / 1000 / 2, self.supervisor?.sentFrames ?? 0, self.input.injected))
+            log(String(format: "host-stats frames=%d kbps=%.0f sent=%d injected=%d encoder=%@",
+                       self.frames, Double(self.bytes) * 8 / 1000 / 2, self.supervisor?.sentFrames ?? 0, self.input.injected,
+                       self.encoder.hardware ? "hardware" : "software"))
             self.frames = 0
             self.bytes = 0
+        }
+        if let text = options.string("run-seconds"), let seconds = Double(text) {
+            limit = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in exit(0) }
         }
         signal(SIGINT) { _ in exit(0) }
         signal(SIGTERM) { _ in exit(0) }
@@ -98,6 +121,8 @@ final class HostDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         stats?.invalidate()
         refilter?.invalidate()
+        limit?.invalidate()
+        encoder.stop()
         supervisor?.stop()
         input.stop()
     }

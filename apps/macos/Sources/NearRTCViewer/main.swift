@@ -8,9 +8,10 @@ import NearRTCWires
 //
 //   NearRTCViewer --lab <network-lab/video> --key-file ~/.nearrtc-pair.key \
 //                  --directory <ip:port> --local <ip:port> [--input-host <ip:port>]
-//                  [--probe 0.7] [--run-seconds 60] [--directory-here] [--width 1280] [--window-corner br]
+//                  [--probe 0.7] [--run-seconds 60] [--directory-here] [--width 1280] [--window-corner br] [--log-file <path>]
 
 let options = Options(Array(CommandLine.arguments.dropFirst()))
+if let path = options.string("log-file") { LogSink.open(path) }
 
 func fail(_ text: String) -> Never {
     log("NearRTCViewer: \(text)")
