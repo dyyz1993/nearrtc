@@ -7,7 +7,7 @@
 //! the Android probe app; by default the C ABI is exposed for the iOS Swift
 //! app. The transport itself is platform-neutral and `deny(unsafe_code)`.
 #![deny(unsafe_code)]
-mod pairing;
+pub mod pairing;
 mod record;
 mod supervisor;
 #[cfg(feature = "android")]
