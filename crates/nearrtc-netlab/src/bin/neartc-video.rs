@@ -253,7 +253,10 @@ fn send(
             parity.truncate(1);
         }
         let total = chunks + parity.len();
-        let kbps = sockets.iter().map(|path| path.link_kbps()).max().unwrap_or(0);
+        let mut kbps = 0;
+        for path in sockets.iter() {
+            kbps = kbps.max(path.link_kbps());
+        }
         let spread_us = if kbps > 0 {
             ((size as u64 + 41 * total as u64) * 4000 / kbps as u64).clamp(8_000, 150_000)
         } else {
