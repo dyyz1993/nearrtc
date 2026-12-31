@@ -11,6 +11,7 @@ import NearRTCWires
 //                [--source synthetic --height 1080] [--log-file <path>] [--probe-window never]
 //                [--shape 'delay=0,loss=1,rate=1000,queue=230'] [--arm quick|replay|latest]   (two-host runs)
 //                [--min-idr-ms 500]   forced IDRs no closer than this (the receiver asks often under loss)
+//                [--rate-limit-pct 150]   DataRateLimits: at most this share of the target bitrate per second (0 = off)
 //
 // `--source synthetic` needs no permissions: drawn frames go through the same
 // encoder and transport, and viewer clicks flip the probe block in the frames.
@@ -80,6 +81,7 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             try supervisor.start()
             self.supervisor = supervisor
             encoder.minKeyframeInterval = Double(options.int("min-idr-ms", 500)) / 1000
+            encoder.rateLimit = Double(options.int("rate-limit-pct", 0)) / 100
             encoder.onFrame = { [weak self] unit, key in
                 guard let self else { return }
                 self.supervisor?.send(key: key, unit)
@@ -120,8 +122,8 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         stats = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
-            log(String(format: "host-stats frames=%d keys=%d idr_req=%d kbps=%.0f sent=%d drawn=%d silent=%d skipped=%d encdropped=%d injected=%d encoder=%@",
-                       self.frames, self.keys, self.keyframeRequests, Double(self.bytes) * 8 / 1000 / 2, self.supervisor?.sentFrames ?? 0, self.encoder.synthetic?.drawn ?? 0, self.encoder.silent, self.encoder.skipped, self.encoder.encoderDrops,
+            log(String(format: "host-stats frames=%d keys=%d idr_req=%d kbps=%.0f key_kb=%d max_au_kb=%d sent=%d drawn=%d silent=%d skipped=%d encdropped=%d injected=%d encoder=%@",
+                       self.frames, self.keys, self.keyframeRequests, Double(self.bytes) * 8 / 1000 / 2, self.encoder.keyBytes / 1024, self.encoder.maxUnit / 1024, self.supervisor?.sentFrames ?? 0, self.encoder.synthetic?.drawn ?? 0, self.encoder.silent, self.encoder.skipped, self.encoder.encoderDrops,
                        self.input.injected, self.encoder.hardware ? "hardware" : "software"))
             self.frames = 0
             self.bytes = 0
