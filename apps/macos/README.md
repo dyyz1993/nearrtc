@@ -91,11 +91,25 @@ receiver's reports — the rate its latest packet train arrived at is the link's
 drain rate, the age of the frame it acknowledges is the queue on the way — and
 moves the encoder target between `--start-kbps` (2500) and `--kbps` (additive
 up, multiplicative down, 70 % of the link at most) through `B <kbps>` lines;
-the host applies them with `setBitrate`. With it the worker also paces
+the host applies them with `setBitrate`. The link rate is the median of the
+last five seconds of the receiver's samples (each sample is a snapshot at
+pulse time, so single ones under- or over-read), and the bound and the target
+leave each other alone within a tenth, or they chase each other on a steady
+link. With it the worker also paces
 (`NEARRTC_PACE`): each frame is spread over the time twice the measured link
 rate needs instead of a fixed 8 ms, so a shaper's queue never sees a burst.
 Without `--rate-control` nothing changes: the lab's baselines were taken with
 the 8 ms spread. The sender logs each move as `budget <kbps> kbps: <why>`.
+
+The arm's flags go on every frame (`eco=True` in `stream_records`), and the
+receiver reads its mode from them: with the auto bit it measures the rate of
+each arriving packet train and reports it (the sample the controller and the
+pacing need), and on the latest arm small delta frames go out with a diagonal
+check. Until round 4 the app's sender left them off, so the receiver never
+entered auto mode — no link-rate sample ever reached the controller, the
+pacing never engaged, and latest and replay were the same transport in every
+app run (`--arm` only changed the worker's role). `ack-sample` lines in the
+sender's log show whether the samples arrive: four fields, the last nonzero.
 
 `host-stats` carries `keys=`, `idr_req=`, `key_kb=`, `max_au_kb=`, the
 encoder's current `target=`, the worst `enc_ms=` (submit to callback) and
@@ -115,10 +129,12 @@ waiting: any flip the viewer never saw — video that started after the clicks
 captured frame — shifted the pairing by one click interval for the rest of the
 run. That was the "picture a constant 2 s late" of rounds 2 and 3 (6 of 37
 runs): at 30 ms from click to capture and no backlog anywhere, only the probe's
-bookkeeping was late. Clicks now also wait for a frame shown within the last
-half second, and a click whose frame never comes is counted as missed, never
-paired with the next flip. The synthetic source's plain flip is still paired
-the old way.
+bookkeeping was late. Clicks now wait only for the first frame and then keep
+their pace whatever the video does — a freeze shows up as slow clicks, never
+as a probe that waits for the picture (a 2 s host stall in one run went
+unmeasured until this was changed) — and a click whose frame never comes is
+counted as missed, never paired with the next flip. The synthetic source's
+plain flip is still paired the old way.
 
 `--diag-capture` dates every click three ways — `probe-click` (the call),
 `probe-draw` (the draw that first shows it), `capture-flip` (the first captured

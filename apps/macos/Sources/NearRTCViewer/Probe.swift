@@ -28,9 +28,6 @@ enum HostProbe {
 final class Probe {
     var send: ((InputEvent) -> Void)?
     var ready: () -> Bool = { false }
-    /// No click before a frame was shown within this time: a click whose flip
-    /// lands before the video starts has no frame to be seen in.
-    var freshLimit = 0.5
     private let interval: Double
     private let queue = DispatchQueue(label: "neartc.probe")
     private var timer: DispatchSourceTimer?
@@ -62,7 +59,10 @@ final class Probe {
     }
 
     private func click() {
-        guard ready(), let lastPresented, monotonic() - lastPresented < freshLimit else { return }
+        // Clicks start once the video has shown a frame and then keep their
+        // pace whatever the video does: a freeze must show up as slow clicks,
+        // not as a probe that politely waits for the picture to come back.
+        guard ready(), lastPresented != nil else { return }
         id += 1
         let sent = monotonic()
         send?(InputEvent(kind: .button, x: 0.5, y: 0.5, button: 0, down: 1))
