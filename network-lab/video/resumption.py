@@ -92,6 +92,11 @@ async def stream_records(endpoint, source, out, refresh, worker):
     The transport asks for an IDR through `refresh`; the encoder hears about it
     as a `K` line on stdout. Frames that arrive before the first pairing, or
     before the keyframe the receiver is waiting for, are dropped."""
+    # Every frame carries the arm's flags. A hardware encoder has no hold
+    # frames, but without the flags the receiver never enters auto mode: it
+    # reports no link rate, so the controller cannot bound its target and the
+    # worker never paces, and the latest arm's small-frame scheme stays off.
+    eco = endpoint.protect in ("auto", "quick", "replay", "latest")
 
     async def requests():
         while True:
@@ -117,7 +122,7 @@ async def stream_records(endpoint, source, out, refresh, worker):
             record = await asyncio.to_thread(read_record, source)
             if record is None:
                 break
-            await endpoint.send(index, *record)
+            await endpoint.send(index, *record, eco=eco)
             index += 1
     finally:
         requester.cancel()
