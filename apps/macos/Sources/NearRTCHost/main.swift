@@ -7,7 +7,7 @@ import NearRTCWires
 //
 //   NearRTCHost --lab <network-lab/video> --key-file ~/.nearrtc-pair.key \
 //                --directory <ip:port> --local <ip:port> [--input-port 45790]
-//                [--kbps 8000] [--fps 30] [--width 1920] [--animate] [--no-probe-window]
+//                [--kbps 8000] [--fps 30] [--width 1920] [--animate] [--exclude-app NearRTCViewer]
 
 let options = Options(Array(CommandLine.arguments.dropFirst()))
 
@@ -40,6 +40,7 @@ final class HostDelegate: NSObject, NSApplicationDelegate {
     private var supervisor: Supervisor?
     private var probe: NSWindow?
     private var stats: Timer?
+    private var refilter: Timer?
     private var frames = 0
     private var bytes = 0
 
@@ -66,9 +67,15 @@ final class HostDelegate: NSObject, NSApplicationDelegate {
             try input.start(port: UInt16(options.int("input-port", 45790)))
             Task {
                 do {
+                    self.encoder.excludeApp = options.string("exclude-app")
                     try await self.encoder.start(
                         width: options.int("width", 1920), fps: options.int("fps", 30), kbps: options.int("kbps", 8000)
                     )
+                    if self.encoder.excludeApp != nil {
+                        self.refilter = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                            Task { await self?.encoder.refilter() }
+                        }
+                    }
                     self.input.screenSize = { (self.encoder.width, self.encoder.height) }
                 } catch {
                     log("capture failed: \(error) — is Screen Recording allowed for this executable?")
@@ -90,6 +97,7 @@ final class HostDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         stats?.invalidate()
+        refilter?.invalidate()
         supervisor?.stop()
         input.stop()
     }

@@ -16,9 +16,14 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     private(set) var width = 0
     private(set) var height = 0
     private(set) var hardware = false
+    /// Windows of this application name are left out of the capture, so a
+    /// viewer on the same machine does not feed the stream back into itself.
+    var excludeApp: String?
 
     private var session: VTCompressionSession?
     private var stream: SCStream?
+    private var display: SCDisplay?
+    private var excluded: [SCWindow] = []
     private let queue = DispatchQueue(label: "neartc.capture", qos: .userInteractive)
     private var pending = 0
     private var sequence: Int64 = 0
@@ -26,6 +31,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     func start(width wanted: Int, fps: Int, kbps: Int) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard let display = content.displays.first else { throw Failure("no display to capture") }
+        self.display = display
         let height = wanted * display.height / display.width
         self.width = wanted
         self.height = height
@@ -37,13 +43,29 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         configuration.showsCursor = true
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.capturesAudio = false
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        excluded = Self.excluded(content, app: excludeApp)
+        let filter = SCContentFilter(display: display, excludingWindows: excluded)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
         self.stream = stream
         try makeSession(kbps: kbps)
         log("capture \(wanted)x\(height) \(fps) fps target \(kbps) kbps encoder=\(hardware ? "hardware" : "software")")
+    }
+
+    /// Call every few seconds: windows of the excluded app come and go.
+    func refilter() async {
+        guard let stream, let display, let excludeApp,
+              let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) else { return }
+        let windows = Self.excluded(content, app: excludeApp)
+        guard windows.map(\.windowID) != excluded.map(\.windowID) else { return }
+        excluded = windows
+        try? await stream.updateContentFilter(SCContentFilter(display: display, excludingWindows: windows))
+    }
+
+    nonisolated static func excluded(_ content: SCShareableContent, app: String?) -> [SCWindow] {
+        guard let app else { return [] }
+        return content.windows.filter { $0.owningApplication?.applicationName == app }
     }
 
     private func makeSession(kbps: Int) throws {

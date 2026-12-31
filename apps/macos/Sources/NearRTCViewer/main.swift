@@ -8,7 +8,7 @@ import NearRTCWires
 //
 //   NearRTCViewer --lab <network-lab/video> --key-file ~/.nearrtc-pair.key \
 //                  --directory <ip:port> --local <ip:port> [--input-host <ip:port>]
-//                  [--probe 0.7] [--run-seconds 60] [--directory-here] [--width 1280]
+//                  [--probe 0.7] [--run-seconds 60] [--directory-here] [--width 1280] [--window-corner br]
 
 let options = Options(Array(CommandLine.arguments.dropFirst()))
 
@@ -75,7 +75,16 @@ final class ViewerDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.title = "NearRTC viewer"
             window.contentView = view
             window.delegate = self
-            window.center()
+            if let corner = options.string("window-corner"), let screen = NSScreen.main {
+                // Away from the probe target, which sits at the centre.
+                let size = window.frame.size, area = screen.visibleFrame
+                let margin: CGFloat = 20
+                let x = corner.hasSuffix("r") ? area.maxX - size.width - margin : area.minX + margin
+                let y = corner.hasSuffix("b") ? area.minY + margin : area.maxY - size.height - margin
+                window.setFrameOrigin(NSPoint(x: x, y: y))
+            } else {
+                window.center()
+            }
             window.isReleasedWhenClosed = false
             window.makeKeyAndOrderFront(nil)
             self.view = view
