@@ -35,13 +35,28 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     var excludeApp: String?
     /// Drawn frames instead of the screen when started with `startSynthetic`.
     private(set) var synthetic: SyntheticSource?
-    /// Diagnostics: every captured frame and its screen timestamp.
-    var probeSample: ((CVPixelBuffer, CMTime) -> Void)?
+    /// Rebuild the capture stream when the frames it delivers run more than
+    /// `captureLagLimit` behind the screen for two seconds running.
+    var captureWatchdog = false
+    var captureLagLimit = 0.4
+    /// Diagnostics: the probe view's state after each click (count, grey level, time).
+    var probeState: (() -> (count: Int, level: Double, toggle: Double)?)?
+    /// Worst encode latency of the current stats interval, in ms.
+    private var encodeMs = 0.0
+    private var submittedAt: [Int64: Double] = [:]
+    private(set) var rebuilds = 0
+    private var lags: [(Double, Double)] = []
+    private var lagSecond = 0.0
+    private var slowSeconds = 0
+    private var rebuilding = false
+    private var capturedLevel: Double?
+    private let statsLock = NSLock()
 
     private var session: VTCompressionSession?
     private var stream: SCStream?
     private var display: SCDisplay?
     private var excluded: [SCWindow] = []
+    private var configuration: SCStreamConfiguration?
     private let queue = DispatchQueue(label: "neartc.capture", qos: .userInteractive)
     private var pending = 0
     private(set) var skipped = 0
@@ -67,13 +82,43 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         configuration.showsCursor = true
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.capturesAudio = false
+        self.configuration = configuration
         excluded = Self.excluded(content, app: excludeApp)
+        try await startStream()
+        log("capture \(wanted)x\(height) \(fps) fps target \(kbps) kbps encoder=\(hardware ? "hardware" : "software")")
+    }
+
+    private func startStream() async throws {
+        guard let display, let configuration else { throw Failure("capture not prepared") }
         let filter = SCContentFilter(display: display, excludingWindows: excluded)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
         self.stream = stream
-        log("capture \(wanted)x\(height) \(fps) fps target \(kbps) kbps encoder=\(hardware ? "hardware" : "software")")
+    }
+
+    /// A capture that fell minutes behind the screen never catches up on its
+    /// own (seen as picture a constant ~2 s late at every frame rate): the
+    /// stream has to be built again. The encoder session stays, so the viewer
+    /// only needs the keyframe asked for below.
+    private func rebuildStream() {
+        guard captureWatchdog, !rebuilding else { return }
+        rebuilding = true
+        let old = stream
+        Task {
+            let started = monotonic()
+            try? await old?.stopCapture()
+            clearLags()
+            do {
+                try await startStream()
+                let count = noteRebuild()
+                forceKeyframe = true
+                log(String(format: "capture-rebuild {\"n\":%d,\"ms\":%.0f,\"t\":%.3f}", count, (monotonic() - started) * 1000, monotonic()))
+            } catch {
+                log("capture-rebuild failed: \(error.localizedDescription)")
+            }
+            rebuilding = false
+        }
     }
 
     /// No permissions needed: the same encoder fed by drawn frames.
@@ -93,6 +138,68 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         silent = 0
         maxUnit = 0
         keyBytes = 0
+        statsLock.lock()
+        encodeMs = 0
+        statsLock.unlock()
+    }
+
+    private func clearLags() {
+        statsLock.lock()
+        lags.removeAll()
+        slowSeconds = 0
+        statsLock.unlock()
+    }
+
+    private func noteRebuild() -> Int {
+        statsLock.lock()
+        defer { statsLock.unlock() }
+        rebuilds += 1
+        return rebuilds
+    }
+
+    /// The worst encode latency (submit to callback) since the last reset, in ms.
+    var encodeLatencyMs: Double {
+        statsLock.lock()
+        defer { statsLock.unlock() }
+        return encodeMs
+    }
+
+    /// Diagnostics, from the capture queue: the frame's age against the screen
+    /// clock, the probe block as captured, and the watchdog.
+    private func observe(_ buffer: CVPixelBuffer, _ pts: CMTime) {
+        let now = monotonic()
+        let lag = now - CMTimeGetSeconds(pts)
+        let state = probeState?()
+        if state != nil {
+            // The probe surround as this frame shows it: a click's grey first
+            // appearing dates it on the screen clock against the click call.
+            let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
+            let short = min(width, height)
+            let level = Self.luma(buffer, at: (width / 2 + short / 8, height / 2 + short / 8))
+            statsLock.lock()
+            if capturedLevel == nil || abs(level - (capturedLevel ?? 0)) > 0.03 {
+                capturedLevel = level
+                if let (count, wanted, toggle) = state, abs(level - wanted) < 0.03 {
+                    log(String(format: "capture-flip {\"n\":%d,\"pts_after_toggle_ms\":%.0f,\"lag_ms\":%.0f,\"t\":%.3f}", count, (CMTimeGetSeconds(pts) - toggle) * 1000, lag * 1000, now))
+                }
+            }
+            statsLock.unlock()
+        }
+        statsLock.lock()
+        lags.append((now, lag))
+        lags.removeAll { $0.0 < now - 2.0 }
+        // Once a second: the median age of the last two seconds of frames.
+        var rebuild = false
+        if now - lagSecond >= 1.0 {
+            lagSecond = now
+            let sorted = lags.map(\.1).sorted()
+            let median = sorted.isEmpty ? 0 : sorted[sorted.count / 2]
+            log(String(format: "capture-lag {\"median_ms\":%.0f,\"max_ms\":%.0f,\"n\":%d,\"t\":%.3f}", median * 1000, (sorted.last ?? 0) * 1000, sorted.count, now))
+            slowSeconds = median > captureLagLimit ? slowSeconds + 1 : 0
+            rebuild = slowSeconds >= 2
+        }
+        statsLock.unlock()
+        if rebuild { rebuildStream() }
     }
 
     func stop() {
@@ -102,12 +209,16 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// Call every few seconds: windows of the excluded app come and go.
     func refilter() async {
-        guard let stream, let display, let excludeApp,
-              let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) else { return }
+        guard let stream, let display, let excludeApp else { return }
+        let started = monotonic()
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) else { return }
         let windows = Self.excluded(content, app: excludeApp)
-        guard windows.map(\.windowID) != excluded.map(\.windowID) else { return }
-        excluded = windows
-        try? await stream.updateContentFilter(SCContentFilter(display: display, excludingWindows: windows))
+        let changed = windows.map(\.windowID) != excluded.map(\.windowID)
+        if changed {
+            excluded = windows
+            try? await stream.updateContentFilter(SCContentFilter(display: display, excludingWindows: windows))
+        }
+        log(String(format: "refilter {\"ms\":%.0f,\"changed\":%@,\"t\":%.3f}", (monotonic() - started) * 1000, changed ? "true" : "false", monotonic()))
     }
 
     nonisolated static func excluded(_ content: SCShareableContent, app: String?) -> [SCWindow] {
@@ -203,6 +314,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
             lumaChecked = true
             log("capture-luma \(String(format: "%.3f", Self.averageLuma(pixelBuffer)))")
         }
+        if probeState != nil { observe(pixelBuffer, time) }
         let now = monotonic()
         let key = forceKeyframe && (lastKeyframeAt < 0 || now - lastKeyframeAt >= minKeyframeInterval)
         if key {
@@ -211,6 +323,10 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         pending += 1
         sequence += 1
+        let number = sequence
+        statsLock.lock()
+        submittedAt[number] = now
+        statsLock.unlock()
         let properties = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary : nil
         let status = VTCompressionSessionEncodeFrame(
             session, imageBuffer: pixelBuffer, presentationTimeStamp: time,
@@ -218,6 +334,11 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         ) { [weak self] status, flags, sampleBuffer in
                 guard let self else { return }
                 defer { self.pending -= 1 }
+                self.statsLock.lock()
+                if let at = self.submittedAt.removeValue(forKey: number) {
+                    self.encodeMs = max(self.encodeMs, (monotonic() - at) * 1000)
+                }
+                self.statsLock.unlock()
                 if status != noErr {
                     log("encode status \(status)")
                     return
@@ -278,7 +399,6 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        if let probeSample { probeSample(pixelBuffer, CMSampleBufferGetPresentationTimeStamp(sampleBuffer)) }
         submit(pixelBuffer, time: CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
     }
 

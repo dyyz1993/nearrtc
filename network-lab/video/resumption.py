@@ -92,6 +92,11 @@ async def stream_records(endpoint, source, out, refresh, worker):
     The transport asks for an IDR through `refresh`; the encoder hears about it
     as a `K` line on stdout. Frames that arrive before the first pairing, or
     before the keyframe the receiver is waiting for, are dropped."""
+    # Every frame carries the arm's flags. A hardware encoder has no hold
+    # frames, but without the flags the receiver never enters auto mode: it
+    # reports no link rate, so the controller cannot bound its target and the
+    # worker never paces, and the latest arm's small-frame scheme stays off.
+    eco = endpoint.protect in ("auto", "quick", "replay", "latest")
 
     async def requests():
         while True:
@@ -117,7 +122,7 @@ async def stream_records(endpoint, source, out, refresh, worker):
             record = await asyncio.to_thread(read_record, source)
             if record is None:
                 break
-            await endpoint.send(index, *record)
+            await endpoint.send(index, *record, eco=eco)
             index += 1
     finally:
         requester.cancel()
@@ -317,9 +322,15 @@ class Endpoint:
 
     async def consume(self, proc):
         async def logs():
+            acks = 0
             async for line in proc.stderr:
                 if line.startswith(b"ack ") and self.on_report:
-                    self.feedback(time.monotonic(), *map(int, line.split()[1:]))
+                    acks += 1
+                    fields = line.split()[1:]
+                    if self.pace and len(fields) == 4 and fields[3] != b"0":
+                        # Every link-rate sample, to read the estimator's noise.
+                        self.event("ack-sample ack " + line.decode().split("ack ", 1)[1].strip())
+                    self.feedback(time.monotonic(), *map(int, fields))
                 elif line.startswith(b"repaired="):
                     self.repaired += int(line.partition(b"=")[2])
                 else:
@@ -764,7 +775,7 @@ async def main():
                     if ticks % 2 == 0:
                         endpoint.event(
                             f"budget-state age_ms={budget.last_age * 1000:.0f} floor_ms={budget.floor * 1000 if budget.floor < math.inf else -1:.0f} "
-                            f"sample={budget.last_sample} capacity={budget.capacity} hot={budget.hot} target={budget.target}"
+                            f"sample={budget.last_sample} samples={budget.samples} capacity={budget.capacity} hot={budget.hot} target={budget.target}"
                         )
 
             main_task = asyncio.current_task()

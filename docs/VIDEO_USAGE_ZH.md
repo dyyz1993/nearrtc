@@ -2,9 +2,9 @@
 
 **给谁看**：要把 NearRTC 视频接进 Nearo 应用（macOS / Windows）的工程师，以及要决定「能不能封板」的人。读完知道三件事：这套东西由什么组成、怎么在两个平台上跑起来、验证到了哪一步、还差什么。数字都来自结果页，这一页只给入口和结论。
 
-入口：[交接单](VIDEO_HANDOFF_ZH.md) · [P1 两机时间线](VIDEO_P1_TWO_HOST_ZH.md) · [P2 整形器矩阵与三臂同表](VIDEO_P2_SHAPER_ZH.md) · [P3 换路](VIDEO_P3_SWITCH_ZH.md) · [P4 平台](VIDEO_P4_PLATFORMS_ZH.md) · [应用竖切：macOS 宿主 + 观看端](VIDEO_APP_SLICE_ZH.md) · [应用竖切第二轮：跨机与弱网](VIDEO_APP_CROSS_ZH.md) · [应用竖切第三轮：码率控制与平滑发送](VIDEO_APP_CTL_ZH.md)
+入口：[交接单](VIDEO_HANDOFF_ZH.md) · [P1 两机时间线](VIDEO_P1_TWO_HOST_ZH.md) · [P2 整形器矩阵与三臂同表](VIDEO_P2_SHAPER_ZH.md) · [P3 换路](VIDEO_P3_SWITCH_ZH.md) · [P4 平台](VIDEO_P4_PLATFORMS_ZH.md) · [应用竖切：macOS 宿主 + 观看端](VIDEO_APP_SLICE_ZH.md) · [应用竖切第二轮：跨机与弱网](VIDEO_APP_CROSS_ZH.md) · [应用竖切第三轮：码率控制与平滑发送](VIDEO_APP_CTL_ZH.md) · [应用竖切第四轮：探针、臂标志与控制器](VIDEO_APP_PROBE_ZH.md)
 
-> 2026-12-31 新增：[应用竖切](VIDEO_APP_SLICE_ZH.md)用真实采集 + VideoToolbox 硬编/硬解跑通了同机回环（点击到上屏中位 72 ms、p95 110 ms，1920×1200 约 25 fps）；[第二轮](VIDEO_APP_CROSS_ZH.md)量了跨机（284 ms 中继）和弱网：不限速两臂健康（同机 94–95%、跨机 90–94%），一限速就崩——根因在发送侧的突发，不是传输；给编码器加瞬时码率上限后 5 Mbps 限速下从 8% 回到 94%。产品端发送侧还缺：按链路速率控码率、平滑发送。[第三轮](VIDEO_APP_CTL_ZH.md)把这两样补上（宿主 `--rate-control`）：2 Mbps 限速从解不出画面变成同机 96% / 跨机 91% 完整、点击到上屏 61 ms / 358 ms，5 Mbps 和不限速不受影响；弱链路要用 latest 臂（replay 臂在 2 Mbps 下恒定慢 1–2 s）；「卡一下之后画面恒定慢 2 秒」的现象（6/37 场，与网络、负载、码率控制无关）仍没查清。
+> 2026-12-31 新增：[应用竖切](VIDEO_APP_SLICE_ZH.md)用真实采集 + VideoToolbox 硬编/硬解跑通了同机回环（点击到上屏中位 72 ms、p95 110 ms，1920×1200 约 25 fps）；[第二轮](VIDEO_APP_CROSS_ZH.md)量了跨机（284 ms 中继）和弱网：不限速两臂健康（同机 94–95%、跨机 90–94%），一限速就崩——根因在发送侧的突发，不是传输；给编码器加瞬时码率上限后 5 Mbps 限速下从 8% 回到 94%。产品端发送侧还缺：按链路速率控码率、平滑发送。[第三轮](VIDEO_APP_CTL_ZH.md)把这两样补上（宿主 `--rate-control`）：2 Mbps 限速从解不出画面变成同机 96% / 跨机 91% 完整、点击到上屏 61 ms / 358 ms，5 Mbps 和不限速不受影响。[第四轮](VIDEO_APP_PROBE_ZH.md)查清了两件事：「卡一下之后画面恒定慢 2 秒」是观看端探针配错了对（不是传输、采集或编码），修后同机 10/10 场 48–62 ms；应用一直没把臂的标志交给传输——链路速率样本从没到过控制器、平滑发送从没启用、latest 和 replay 在应用里是同一条传输（第三轮「replay 臂在窄链路上恒定慢 1–2 s」撤回）——补上之后 2 Mbps 下两臂都是 56–57 ms，控制器容量改取 5 秒中位数并加十分之一迟滞。
 
 ## 1. 一句话
 

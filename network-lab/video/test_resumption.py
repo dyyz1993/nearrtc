@@ -10,11 +10,16 @@ from types import SimpleNamespace
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from resumption import (
+    AUTO,
+    DELAYED,
+    ECO,
     ENTRY,
     HEADER,
     KEYFRAME,
     LIMIT,
+    QUICK,
     RECORD,
+    REPLAY,
     TTL,
     Directory,
     Endpoint,
@@ -142,11 +147,13 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_records_become_frames_and_idr_requests_reach_stdout(self):
         class Fake:
+            protect = "latest"
+
             def __init__(self):
                 self.frames = []
 
-            async def send(self, index, key, data):
-                self.frames.append((index, key, data))
+            async def send(self, index, key, data, **flags):
+                self.frames.append((index, key, data, flags))
                 return True
 
         endpoint, out = Fake(), io.BytesIO()
@@ -159,13 +166,74 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
         await stream_records(
             endpoint, source, out, refresh, asyncio.get_running_loop().create_future()
         )
-        self.assertEqual(endpoint.frames, [(0, True, b"idr"), (1, False, b"p"), (2, False, b"q")])
+        # On an arm every record carries the arm's flags: the receiver reads
+        # its mode from them, and only in auto mode does it report the link rate.
+        self.assertEqual(
+            endpoint.frames,
+            [(0, True, b"idr", {"eco": True}), (1, False, b"p", {"eco": True}), (2, False, b"q", {"eco": True})],
+        )
         self.assertEqual(out.getvalue(), b"K\n")
         self.assertFalse(refresh.is_set())
 
+    async def test_records_without_an_arm_carry_no_flags(self):
+        class Fake:
+            protect = False
+
+            def __init__(self):
+                self.frames = []
+
+            async def send(self, index, key, data, **flags):
+                self.frames.append(flags)
+                return True
+
+        source = io.BytesIO()
+        write_record(source, True, b"idr")
+        source.seek(0)
+        endpoint = Fake()
+        await stream_records(
+            endpoint, source, io.BytesIO(), asyncio.Event(), asyncio.get_running_loop().create_future()
+        )
+        self.assertEqual(endpoint.frames, [{"eco": False}])
+
+    async def test_the_arm_flags_reach_the_frame_header(self):
+        """The receiver reads the mode from the frame header: the auto bit
+        makes it measure the link rate, and only the latest arm's small delta
+        frames are delayed (sent with a diagonal check)."""
+        for protect, expected in (
+            ("latest", [KEYFRAME | ECO | AUTO | QUICK | REPLAY, ECO | AUTO | QUICK | REPLAY | DELAYED]),
+            ("replay", [KEYFRAME | ECO | AUTO | QUICK | REPLAY, ECO | AUTO | QUICK | REPLAY]),
+            ("quick", [KEYFRAME | ECO | AUTO | QUICK, ECO | AUTO | QUICK]),
+            (False, [KEYFRAME, 0]),
+        ):
+            with self.subTest(protect=protect):
+                written = []
+
+                class Pipe:
+                    def write(self, data):
+                        written.append(data)
+
+                    async def drain(self):
+                        pass
+
+                tx = Endpoint(b"", None, True, None, protect=protect)
+                tx.ready.set()
+                tx.num = 0
+                tx.cipher = AESGCM(bytes(32))
+                tx.proc = SimpleNamespace(stdin=Pipe(), returncode=None)
+                eco = bool(protect)
+                self.assertTrue(await tx.send(0, True, b"\x00\x00\x00\x01key", eco=eco))
+                self.assertTrue(await tx.send(1, False, b"\x00\x00\x00\x01delta", eco=eco))
+                flags = [
+                    HEADER.unpack_from(tx.cipher.decrypt(body[:12], body[12:], struct.pack("!I", num)))[1]
+                    for num, body in enumerate(data[4:] for data in written)
+                ]
+                self.assertEqual(flags, expected)
+
     async def test_worker_failure_stops_the_pump(self):
         class Fake:
-            async def send(self, index, key, data):
+            protect = "replay"
+
+            async def send(self, index, key, data, **flags):
                 return True
 
         worker = asyncio.get_running_loop().create_future()

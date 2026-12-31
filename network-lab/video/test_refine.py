@@ -154,18 +154,50 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(raises, [3126, 3908, 4886, 6108, 7636, 8000, None])
         self.assertEqual(self.ctl.target, 8000)
 
-    def test_link_rate_bounds_the_target_and_a_drop_cuts_at_once(self):
+    def test_link_rate_bounds_the_target_and_one_sample_moves_nothing(self):
         self.feed()
-        self.assertEqual(self.report(50, 1000, 0.05, 100000), None)
-        self.assertEqual(self.ctl.target, 2500)
-        # A 5 Mbit/s link: 70% of it, never above.
-        self.assertEqual(self.report(90, 2000, 0.05, 5000, 1.0), 3126)
-        self.assertEqual(self.report(130, 3000, 0.05, 5000, 1.0), 3500)
-        self.assertEqual(self.report(170, 4000, 0.05, 5000, 1.0), None)
-        self.assertEqual(self.ctl.target, 3500)
-        # The cap falls to 2 Mbit/s: down before anything queues.
-        self.assertEqual(self.report(210, 5000, 0.05, 2000), 1400)
-        self.assertEqual(self.ctl.reason, "bound capacity 2000")
+        self.report(50, 1000, 0.05, 100000)
+        self.assertEqual(self.ctl.capacity, 12000)
+        # A 5 Mbit/s link: three samples agree before the bound comes down.
+        for n in (1, 2, 3):
+            self.feed()
+            self.report(50 + n * 40, 1000 + n * 1000, 0.05, 5000, 0.4)
+        self.assertEqual((self.ctl.capacity, self.ctl.bound()), (5000, 3500))
+        # A report two packets into a train under-reads the link, a shaper
+        # releasing late packets back to back over-reads it.
+        for n, sample in enumerate((652, 2580), 4):
+            self.feed()
+            self.assertEqual(self.report(50 + n * 40, 1000 + n * 1000, 0.05, sample, 0.4), None)
+        self.assertEqual(self.ctl.capacity, 5000)
+        # The cap falls to 2 Mbit/s: once half the window says so, down before anything queues.
+        moved = None
+        for n in range(6, 13):
+            self.feed()
+            moved = self.report(50 + n * 40, 1000 + n * 1000, 0.05, 2000, 0.4) or moved
+        self.assertEqual((self.ctl.capacity, moved, self.ctl.reason), (2000, 1400, "bound capacity 2000"))
+
+    def test_bound_and_target_leave_each_other_alone_within_a_tenth(self):
+        """The median of the samples wanders a few per cent on a steady link;
+        the target must not chase it, either way."""
+        self.feed()
+        self.report(50, 1000, 0.05, 2000)
+        self.assertEqual((self.ctl.capacity, self.ctl.target), (2000, 1400))
+        # The estimate dips 8%: no pull.
+        for n in (1, 2, 3):
+            self.feed()
+            self.assertEqual(self.report(90 + n * 40, 1000 + n * 1000, 0.05, 1850, 0.4), None)
+        self.assertEqual((self.ctl.capacity, self.ctl.target), (1850, 1400))
+        # ... and reads 8% high: no raise, 1400 is within a tenth of 1512.
+        for n in range(4, 9):
+            self.feed()
+            self.assertEqual(self.report(210 + n * 40, 5000 + n * 1000, 0.05, 2160, 0.4), None)
+        self.assertEqual((self.ctl.capacity, self.ctl.target), (2160, 1400))
+        # The cap halves: once half the window says so, down before anything queues.
+        moved = None
+        for n in range(9, 16):
+            self.feed()
+            moved = self.report(570 + n * 40, 10000 + n * 1000, 0.05, 1000, 0.4) or moved
+        self.assertEqual((self.ctl.capacity, moved, self.ctl.reason), (1000, 700, "bound capacity 1000"))
 
     def aged(self, count, age=0.3, sample=100000, step=0.04):
         """`count` reports in a row whose acknowledged frame is `age` old, from
