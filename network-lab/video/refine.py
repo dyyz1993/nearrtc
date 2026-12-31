@@ -231,8 +231,10 @@ class Budget:
     it bounds the target. A backlog on the way shows as the acknowledged frame
     ageing while we keep sending; a still screen ages too, but sends almost
     nothing, so only an active sender's age counts, and one keyframe's worth
-    of serialization on the link is not a backlog. Additive increase,
-    multiplicative decrease, as everywhere.
+    of serialization on the link is not a backlog. The age also swings with
+    where a report falls between two frames (the receiver reports every 25 to
+    60 ms), so only three reports in a row past the allowance cut. Additive
+    increase, multiplicative decrease, as everywhere.
     """
 
     def __init__(self, max_kbps, *, start_kbps=2500, min_kbps=300, share=0.7, clock=time.monotonic):
@@ -245,10 +247,12 @@ class Budget:
         self.feedback = SimpleQueue()
         self.target = min(max_kbps, max(min_kbps, start_kbps))
         self.capacity = None
-        self.floor = math.inf
+        self.floor = math.inf  # lowest age of the last five seconds
         self.previous = None
         self.recent = deque()
         self.units = deque()
+        self.ages = deque()
+        self.hot = 0
         self.last_cut = -math.inf
         self.last_raise = clock()
         self.reason = "start"
@@ -285,18 +289,27 @@ class Budget:
                 stamp, amount = self.previous
                 if total < amount or ms < stamp:
                     # A new receiver: its floor and its link are unknown again.
-                    self.floor = math.inf
+                    self.ages.clear()
+                    self.hot = 0
                     self.capacity = None
             self.previous = (ms, total)
-            self.floor = min(self.floor, age)
+            # The floor is learned while sending only: an idle age says
+            # nothing about the path.
+            active = len(self.recent) >= 8
+            if active:
+                self.ages.append((now, age))
+                while self.ages and self.ages[0][0] < now - 5.0:
+                    self.ages.popleft()
+                self.floor = min(a for _, a in self.ages)
             if sample:
                 self.capacity = max(150, min(sample, 12000))
             # The largest frame of the last two seconds (a keyframe) takes
             # its serialization time through the link on its own.
             backlog = 0.1 + (max((length for _, length in self.units), default=0) * 8 / (self.capacity * 1000) if self.capacity else 0.0)
+            active = len(self.recent) >= 8
+            self.hot = self.hot + 1 if active and age - self.floor > backlog else 0
             if (
-                age - self.floor > backlog
-                and len(self.recent) >= 8
+                self.hot >= 3
                 and now - self.last_cut > 0.3
                 and self.target > self.min_kbps
             ):
@@ -309,7 +322,7 @@ class Budget:
                 self.reason = f"bound capacity {self.capacity}"
                 moved = True
         now = self.clock()
-        if moved or now - self.last_raise < 1.0 or now - self.last_cut < 2.0:
+        if moved or self.hot or now - self.last_raise < 1.0 or now - self.last_cut < 2.0:
             return self.target if moved else None
         bound = min(self.bound(), self.max_kbps)
         if self.target >= bound:
