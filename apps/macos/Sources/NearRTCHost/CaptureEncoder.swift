@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import NearRTCWires
 import ScreenCaptureKit
 import VideoToolbox
 

@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import CoreVideo
 import Foundation
+import NearRTCWires
 import VideoToolbox
 
 /// H.264 access units (AVCC) from the transport into BGRA frames through a
