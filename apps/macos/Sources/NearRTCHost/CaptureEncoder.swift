@@ -21,6 +21,8 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     /// (VideoToolbox DataRateLimits); 0 leaves it to the encoder. AverageBitRate
     /// alone lets the encoder spend a static desktop's savings on one huge IDR.
     var rateLimit = 0.0
+    /// The target the encoder was last given, in kbit/s.
+    private(set) var targetKbps = 0
     /// Bytes of the largest access unit / of all keyframes since the last reset.
     private(set) var maxUnit = 0
     private(set) var keyBytes = 0
@@ -126,12 +128,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         try set(session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue)
         try set(session, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel)
         try set(session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
-        try set(session, kVTCompressionPropertyKey_AverageBitRate, kCFNumberInt(kbps * 1000))
-        if rateLimit > 0 {
-            let limits = [NSNumber(value: Double(kbps) * 1000 * rateLimit / 8), NSNumber(value: 1.0)] as CFArray
-            let status = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: limits)
-            if status != noErr { log("encoder refuses DataRateLimits (\(status))") }
-        }
+        try applyRate(session, kbps: kbps)
         // A keyframe every two seconds as in the lab bench: a viewer that
         // pairs late, or loses one, never waits longer than that.
         try set(session, kVTCompressionPropertyKey_MaxKeyFrameInterval, kCFNumberInt(fps * 2))
@@ -153,6 +150,31 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private func set(_ session: VTCompressionSession, _ key: CFString, _ value: CFTypeRef) throws {
         try check(VTSessionSetProperty(session, key: key, value: value), "set \(key)")
+    }
+
+    /// Average rate over a second or so, and (with `rateLimit`) the most the
+    /// encoder may spend in any one second: the average alone lets it bank a
+    /// still desktop's savings into one huge IDR.
+    private func applyRate(_ session: VTCompressionSession, kbps: Int) throws {
+        try set(session, kVTCompressionPropertyKey_AverageBitRate, kCFNumberInt(kbps * 1000))
+        if rateLimit > 0 {
+            let limits = [NSNumber(value: Double(kbps) * 1000 * rateLimit / 8), NSNumber(value: 1.0)] as CFArray
+            let status = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: limits)
+            if status != noErr { log("encoder refuses DataRateLimits (\(status))") }
+        }
+        targetKbps = kbps
+    }
+
+    /// A new target from the transport's rate controller; it applies to the
+    /// frames encoded from here on.
+    func setBitrate(_ kbps: Int) {
+        guard kbps > 0, kbps != targetKbps, let session else { return }
+        do {
+            try applyRate(session, kbps: kbps)
+            log("bitrate \(kbps) kbps")
+        } catch {
+            log("bitrate \(kbps) refused: \(error.localizedDescription)")
+        }
     }
 
     private func kCFNumberInt(_ value: Int) -> CFNumber { NSNumber(value: value) }

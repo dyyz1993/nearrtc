@@ -12,6 +12,8 @@ import NearRTCWires
 //                [--shape 'delay=0,loss=1,rate=1000,queue=230'] [--arm quick|replay|latest]   (two-host runs)
 //                [--min-idr-ms 500]   forced IDRs no closer than this (the receiver asks often under loss)
 //                [--rate-limit-pct 150]   DataRateLimits: at most this share of the target bitrate per second (0 = off)
+//                [--rate-control] [--start-kbps 2500]   the supervisor picks the bitrate from the receiver's reports,
+//                                                       up to --kbps, starting here; best with --rate-limit-pct
 //
 // `--source synthetic` needs no permissions: drawn frames go through the same
 // encoder and transport, and viewer clicks flip the probe block in the frames.
@@ -68,6 +70,11 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             var extra: [String] = []
             if let shape = options.string("shape") { extra += ["--shape", shape] }
             if let arm = options.string("arm") { extra += ["--arm", arm] }
+            let kbps = options.int("kbps", 8000)
+            // With the controller, the encoder starts where the controller does
+            // so the first IDR is sized for a link that is still unknown.
+            let start = options.flags.contains("rate-control") ? min(kbps, options.int("start-kbps", 2500)) : kbps
+            if options.flags.contains("rate-control") { extra += ["--rate-control", "\(kbps)", "--start-kbps", "\(start)"] }
             let supervisor = try Supervisor(
                 python: settings.python,
                 script: settings.lab + "/resumption.py",
@@ -77,6 +84,7 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
                 self?.keyframeRequests += 1
                 self?.encoder.forceKeyframe = true
             }
+            supervisor.onBitrate = { [weak self] kbps in self?.encoder.setBitrate(kbps) }
             supervisor.onExit = { status in log("supervisor exited \(status)") }
             try supervisor.start()
             self.supervisor = supervisor
@@ -94,16 +102,16 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
                 ? { [weak self] in self?.encoder.synthetic?.click() }
                 : { DispatchQueue.main.async { probeView?.flip() } }
             try input.start(port: UInt16(options.int("input-port", 45790)))
-            let width = options.int("width", 1920), fps = options.int("fps", 30), kbps = options.int("kbps", 8000)
+            let width = options.int("width", 1920), fps = options.int("fps", 30)
             if synthetic {
-                try encoder.startSynthetic(width: width, height: options.int("height", width * 9 / 16), fps: fps, kbps: kbps)
+                try encoder.startSynthetic(width: width, height: options.int("height", width * 9 / 16), fps: fps, kbps: start)
                 input.screenSize = { (width, options.int("height", width * 9 / 16)) }
             } else {
                 Task { [weak self] in
                     guard let self else { return }
                     do {
                         self.encoder.excludeApp = options.string("exclude-app")
-                        try await self.encoder.startCapture(width: width, fps: fps, kbps: kbps)
+                        try await self.encoder.startCapture(width: width, fps: fps, kbps: start)
                         if self.encoder.excludeApp != nil {
                             self.refilter = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
                                 guard let self else { return }
@@ -122,8 +130,8 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         stats = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
-            log(String(format: "host-stats frames=%d keys=%d idr_req=%d kbps=%.0f key_kb=%d max_au_kb=%d sent=%d drawn=%d silent=%d skipped=%d encdropped=%d injected=%d encoder=%@",
-                       self.frames, self.keys, self.keyframeRequests, Double(self.bytes) * 8 / 1000 / 2, self.encoder.keyBytes / 1024, self.encoder.maxUnit / 1024, self.supervisor?.sentFrames ?? 0, self.encoder.synthetic?.drawn ?? 0, self.encoder.silent, self.encoder.skipped, self.encoder.encoderDrops,
+            log(String(format: "host-stats frames=%d keys=%d idr_req=%d kbps=%.0f target=%d key_kb=%d max_au_kb=%d sent=%d drawn=%d silent=%d skipped=%d encdropped=%d injected=%d encoder=%@",
+                       self.frames, self.keys, self.keyframeRequests, Double(self.bytes) * 8 / 1000 / 2, self.encoder.targetKbps, self.encoder.keyBytes / 1024, self.encoder.maxUnit / 1024, self.supervisor?.sentFrames ?? 0, self.encoder.synthetic?.drawn ?? 0, self.encoder.silent, self.encoder.skipped, self.encoder.encoderDrops,
                        self.input.injected, self.encoder.hardware ? "hardware" : "software"))
             self.frames = 0
             self.bytes = 0

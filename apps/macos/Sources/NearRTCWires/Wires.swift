@@ -26,6 +26,13 @@ public enum Wire {
     public static func keyframeRequest(in line: Substring) -> Bool {
         line.trimmingCharacters(in: .whitespaces) == "K"
     }
+
+    /// `B <kbps>`: the supervisor's rate controller moved the encoder target.
+    public static func bitrate(in line: Substring) -> Int? {
+        let text = line.trimmingCharacters(in: .whitespaces)
+        guard text.hasPrefix("B ") else { return nil }
+        return Int(text.dropFirst(2).trimmingCharacters(in: .whitespaces))
+    }
 }
 
 /// Keyboard / mouse event from the viewer, fixed 32 bytes, host order little-endian:

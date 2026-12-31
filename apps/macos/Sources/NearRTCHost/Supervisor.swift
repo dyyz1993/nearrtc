@@ -2,7 +2,8 @@ import Foundation
 import NearRTCWires
 
 /// The Python supervisor (`resumption.py sender --avcc`) as a child process:
-/// access units go in as records, IDR requests come back as `K` lines.
+/// access units go in as records, IDR requests come back as `K` lines and
+/// bitrate targets from its rate controller as `B <kbps>` lines.
 final class Supervisor {
     private let process = Process()
     private let input = Pipe()
@@ -11,6 +12,7 @@ final class Supervisor {
     private let queue = DispatchQueue(label: "neartc.supervisor")
     private var running = false
     var onKeyframeRequest: (() -> Void)?
+    var onBitrate: ((Int) -> Void)?
     var onExit: ((Int32) -> Void)?
     private(set) var sentFrames = 0
     private(set) var sentBytes = 0
@@ -42,8 +44,11 @@ final class Supervisor {
                 while let newline = buffer.firstIndex(of: 0x0A) {
                     let line = buffer[buffer.startIndex ..< newline]
                     buffer.removeSubrange(buffer.startIndex ... newline)
-                    if Wire.keyframeRequest(in: String(decoding: line, as: UTF8.self).prefix(while: { $0 != "\r" })) {
+                    let text = String(decoding: line, as: UTF8.self).prefix(while: { $0 != "\r" })
+                    if Wire.keyframeRequest(in: text) {
                         DispatchQueue.main.async { [weak self] in self?.onKeyframeRequest?() }
+                    } else if let kbps = Wire.bitrate(in: text) {
+                        DispatchQueue.main.async { [weak self] in self?.onBitrate?(kbps) }
                     }
                 }
             }
