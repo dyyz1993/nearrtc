@@ -2,6 +2,7 @@
 
 import math
 import time
+from collections import deque
 from queue import Empty, SimpleQueue
 
 
@@ -218,3 +219,92 @@ class Refinement:
             # Keep the link busy across clock quantization while bounding
             # the allowed queue to less than three ticks.
             self.busy_until = self.finish - 0.08
+
+
+class Budget:
+    """Target bitrate for an encoder we cannot pace ourselves (VideoToolbox).
+
+    The transport forwards each receiver report: the receiver's byte count and
+    clock, the age of the frame it acknowledged and the rate its latest packet
+    train arrived at. That rate is the link's drain rate whenever trains arrive
+    faster than the link drains (the worker paces at twice it, so they do), so
+    it bounds the target. A backlog on the way shows as the acknowledged frame
+    ageing while we keep sending; a still screen ages too, but sends almost
+    nothing, so only an active sender's age counts. Additive increase,
+    multiplicative decrease, as everywhere.
+    """
+
+    def __init__(self, max_kbps, *, start_kbps=2500, min_kbps=300, share=0.7, clock=time.monotonic):
+        if not 300 <= max_kbps <= 50000:
+            raise ValueError("bitrate ceiling must be 300..50000 kbps")
+        self.max_kbps = max_kbps
+        self.min_kbps = min_kbps
+        self.share = share
+        self.clock = clock
+        self.feedback = SimpleQueue()
+        self.target = min(max_kbps, max(min_kbps, start_kbps))
+        self.capacity = None
+        self.floor = math.inf
+        self.previous = None
+        self.recent = deque()
+        self.last_cut = -math.inf
+        self.last_raise = clock()
+        self.reason = "start"
+
+    def report(self, ms, total, age, sample=0):
+        self.feedback.put((ms, total, age, sample, self.clock()))
+
+    def sent(self):
+        """Every access unit handed to the transport."""
+        now = self.clock()
+        self.recent.append(now)
+        while self.recent and self.recent[0] < now - 1.0:
+            self.recent.popleft()
+
+    def bound(self):
+        return self.max_kbps if self.capacity is None else int(self.capacity * self.share)
+
+    def poll(self):
+        """Apply the reports queued so far; the target when it moved, else None."""
+        moved = False
+        while True:
+            try:
+                ms, total, age, sample, now = self.feedback.get_nowait()
+            except Empty:
+                break
+            while self.recent and self.recent[0] < now - 1.0:
+                self.recent.popleft()
+            if self.previous is not None:
+                stamp, amount = self.previous
+                if total < amount or ms < stamp:
+                    # A new receiver: its floor and its link are unknown again.
+                    self.floor = math.inf
+                    self.capacity = None
+            self.previous = (ms, total)
+            self.floor = min(self.floor, age)
+            if sample:
+                self.capacity = max(150, min(sample, 12000))
+            if (
+                age - self.floor > 0.1
+                and len(self.recent) >= 8
+                and now - self.last_cut > 0.3
+                and self.target > self.min_kbps
+            ):
+                self.last_cut = now
+                self.target = max(self.min_kbps, self.target // 2)
+                self.reason = f"cut age {age * 1000:.0f} ms"
+                moved = True
+            if self.target > self.bound():
+                self.target = max(self.min_kbps, self.bound())
+                self.reason = f"bound capacity {self.capacity}"
+                moved = True
+        now = self.clock()
+        if moved or now - self.last_raise < 1.0 or now - self.last_cut < 2.0:
+            return self.target if moved else None
+        bound = min(self.bound(), self.max_kbps)
+        if self.target >= bound:
+            return None
+        self.last_raise = now
+        self.target = min(bound, int(self.target * 1.25) + 1)
+        self.reason = "raise"
+        return self.target
