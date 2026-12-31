@@ -25,6 +25,8 @@ func fail(_ text: String) -> Never {
 }
 
 final class ProbeViewController: UIViewController {
+    static let shared = ProbeViewController()
+
     private var transport: TransportBridge?
     private let decoder = H264Decoder()
     private var view_: FrameView?
@@ -139,17 +141,24 @@ final class ProbeViewController: UIViewController {
 }
 
 final class ProbeAppDelegate: UIResponder, UIApplicationDelegate {
-    var window: UIWindow?
-    private let controller = ProbeViewController()
-
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         application.isIdleTimerDisabled = true
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = controller
-        window.makeKeyAndVisible()
-        running = controller
-        self.window = window
         return true
+    }
+}
+
+/// iOS 27 refuses to run an app without a scene delegate, so the window
+/// lives here.
+final class ProbeSceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: windowScene)
+        window.rootViewController = ProbeViewController.shared
+        window.makeKeyAndVisible()
+        running = ProbeViewController.shared
+        self.window = window
     }
 }
 
