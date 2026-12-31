@@ -47,6 +47,7 @@ final class ViewerDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let started = monotonic()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        log("viewer pid \(ProcessInfo.processInfo.processIdentifier)")
         do {
             let lab = try options.required("lab")
             let python = options.string("python") ?? "python3"
