@@ -263,6 +263,9 @@ class RecordLoopbackTests(unittest.IsolatedAsyncioTestCase):
                 # SIGTERM lets a shaped sender print its counters on the way out.
                 sender.terminate()
                 viewer.kill()
+                waits = [asyncio.create_task(proc.wait()) for proc in (sender, viewer)]
+                await asyncio.wait(waits, timeout=5)
+                sender.kill()  # only if the orderly exit above did not end it
                 await asyncio.gather(sender.wait(), viewer.wait(), feeder, return_exceptions=True)
                 reported = (await sender.stderr.read()).decode() if shaped else ""
             if shaped:

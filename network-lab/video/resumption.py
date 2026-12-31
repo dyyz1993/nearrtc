@@ -771,5 +771,8 @@ if __name__ == "__main__":
     try:
         asyncio.run(main())
     except asyncio.CancelledError:
-        # A SIGTERM / SIGINT the sender turned into an orderly shutdown.
-        pass
+        # A SIGTERM / SIGINT the sender turned into an orderly shutdown: the
+        # counters are already out, and the stdin reader thread is still
+        # blocked in read(), so leave without waiting for it.
+        sys.stderr.flush()
+        os._exit(0)
