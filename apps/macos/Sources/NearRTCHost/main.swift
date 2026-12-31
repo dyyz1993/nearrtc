@@ -1,0 +1,145 @@
+import AppKit
+import NearRTCWires
+
+// NearRTCHost — the macOS end of the vertical slice: capture + VideoToolbox
+// encode on this machine, the NearRTC sender behind the Python supervisor,
+// keyboard / mouse injection for the viewer, and a probe target window.
+//
+//   NearRTCHost --lab <network-lab/video> --key-file ~/.nearrtc-pair.key \
+//                --directory <ip:port> --local <ip:port> [--input-port 45790]
+//                [--kbps 8000] [--fps 30] [--width 1920] [--animate] [--exclude-app NearRTCViewer]
+//                [--source synthetic --height 1080] [--log-file <path>] [--probe-window never]
+//
+// `--source synthetic` needs no permissions: drawn frames go through the same
+// encoder and transport, and viewer clicks flip the probe block in the frames.
+
+let options = Options(Array(CommandLine.arguments.dropFirst()))
+if let path = options.string("log-file") { LogSink.open(path) }
+
+func fail(_ text: String) -> Never {
+    log("NearRTCHost: \(text)")
+    exit(2)
+}
+
+func parsed() throws -> (directory: String, local: String, keyHex: String, lab: String, python: String) {
+    let directory = try options.required("directory")
+    let local = try options.required("local")
+    _ = try splitAddress(directory)
+    _ = try splitAddress(local)
+    let keyFile = try options.required("key-file")
+    let keyHex = try String(contentsOfFile: keyFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard keyHex.count == 64, keyHex.allSatisfy(\.isHexDigit) else { throw Failure("key file must hold 64 hex characters") }
+    return (directory, local, keyHex, try options.required("lab"), options.string("python") ?? "python3")
+}
+
+let settings: (directory: String, local: String, keyHex: String, lab: String, python: String)
+do {
+    settings = try parsed()
+} catch {
+    fail("\(error)")
+}
+
+let synthetic = options.string("source") == "synthetic"
+
+/// Main thread only; `@unchecked Sendable` keeps the timer and task closures quiet.
+final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
+    private let encoder = CaptureEncoder()
+    private let input = InputServer()
+    private var supervisor: Supervisor?
+    private var probe: NSWindow?
+    private var stats: Timer?
+    private var refilter: Timer?
+    private var limit: Timer?
+    private var frames = 0
+    private var bytes = 0
+    private var keys = 0
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        log("host pid \(ProcessInfo.processInfo.processIdentifier) source \(synthetic ? "synthetic" : "screen") \(CommandLine.arguments.dropFirst().joined(separator: " "))")
+        if !synthetic, options.string("probe-window") != "never" {
+            probe = makeProbeWindow(animate: options.flags.contains("animate"))
+        }
+        let probeView = probe?.contentView as? ProbeView
+        do {
+            let supervisor = try Supervisor(
+                python: settings.python,
+                script: settings.lab + "/resumption.py",
+                directory: settings.directory, local: settings.local, keyHex: settings.keyHex
+            )
+            supervisor.onKeyframeRequest = { [weak self] in
+                log("keyframe request")
+                self?.encoder.forceKeyframe = true
+            }
+            supervisor.onExit = { status in log("supervisor exited \(status)") }
+            try supervisor.start()
+            self.supervisor = supervisor
+            encoder.onFrame = { [weak self] unit, key in
+                guard let self else { return }
+                self.supervisor?.send(key: key, unit)
+                self.frames += 1
+                self.bytes += unit.count
+                if key { self.keys += 1 }
+            }
+            input.virtualClicks = synthetic
+            input.onVirtualClick = synthetic
+                ? { [weak self] in self?.encoder.synthetic?.click() }
+                : { DispatchQueue.main.async { probeView?.flip() } }
+            try input.start(port: UInt16(options.int("input-port", 45790)))
+            let width = options.int("width", 1920), fps = options.int("fps", 30), kbps = options.int("kbps", 8000)
+            if synthetic {
+                try encoder.startSynthetic(width: width, height: options.int("height", width * 9 / 16), fps: fps, kbps: kbps)
+                input.screenSize = { (width, options.int("height", width * 9 / 16)) }
+            } else {
+                Task { [weak self] in
+                    guard let self else { return }
+                    do {
+                        self.encoder.excludeApp = options.string("exclude-app")
+                        try await self.encoder.startCapture(width: width, fps: fps, kbps: kbps)
+                        if self.encoder.excludeApp != nil {
+                            self.refilter = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                                guard let self else { return }
+                                Task { await self.encoder.refilter() }
+                            }
+                        }
+                        self.input.screenSize = { (self.encoder.width, self.encoder.height) }
+                    } catch {
+                        log("capture failed: \(error) — is Screen Recording allowed for this executable?")
+                        exit(3)
+                    }
+                }
+            }
+        } catch {
+            fail("\(error)")
+        }
+        stats = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            log(String(format: "host-stats frames=%d keys=%d kbps=%.0f sent=%d drawn=%d silent=%d skipped=%d encdropped=%d injected=%d encoder=%@",
+                       self.frames, self.keys, Double(self.bytes) * 8 / 1000 / 2, self.supervisor?.sentFrames ?? 0, self.encoder.synthetic?.drawn ?? 0, self.encoder.silent, self.encoder.skipped, self.encoder.encoderDrops,
+                       self.input.injected, self.encoder.hardware ? "hardware" : "software"))
+            self.frames = 0
+            self.bytes = 0
+            self.keys = 0
+            self.encoder.resetCounters()
+        }
+        if let text = options.string("run-seconds"), let seconds = Double(text) {
+            limit = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in exit(0) }
+        }
+        signal(SIGINT) { _ in exit(0) }
+        signal(SIGTERM) { _ in exit(0) }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        stats?.invalidate()
+        refilter?.invalidate()
+        limit?.invalidate()
+        encoder.stop()
+        supervisor?.stop()
+        input.stop()
+    }
+}
+
+let app = NSApplication.shared
+let delegate = HostDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()

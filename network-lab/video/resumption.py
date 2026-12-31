@@ -21,6 +21,9 @@ from video import BINARY, transport_secret
 # IPv4 lab endpoints. The entry covers role, boot ID, advertised IP and port.
 ENTRY = struct.Struct("!B16s4sH")
 HEADER = struct.Struct("!IB")
+# App records on the supervisor's stdio: a hardware encoder's access unit with
+# a keyframe bit, so a native sender/viewer needs no encoder of its own.
+RECORD = struct.Struct("!IB")
 KEYFRAME = 1
 HOLD = 2
 ECO = 4
@@ -56,6 +59,66 @@ class PipeReader:
 
     def read(self, size=-1):
         return self.raw.read(size)
+
+
+def read_record(stream):
+    """One app record from a byte stream: (keyframe, access unit), or None at a clean EOF."""
+    head = stream.read(RECORD.size)
+    if not head:
+        return None
+    if len(head) < RECORD.size:
+        raise ValueError("truncated record header")
+    size, flags = RECORD.unpack(head)
+    if not 0 < size <= LIMIT:
+        raise ValueError("access unit size out of range")
+    data = stream.read(size)
+    if len(data) < size:
+        raise ValueError("truncated access unit")
+    return bool(flags & KEYFRAME), data
+
+
+def write_record(out, key, data):
+    out.write(RECORD.pack(len(data), KEYFRAME if key else 0) + data)
+    out.flush()
+
+
+async def stream_records(endpoint, source, out, refresh, worker):
+    """Sender fed by app records; every record is one frame.
+
+    The transport asks for an IDR through `refresh`; the encoder hears about it
+    as a `K` line on stdout. Frames that arrive before the first pairing, or
+    before the keyframe the receiver is waiting for, are dropped."""
+
+    async def requests():
+        while True:
+            await refresh.wait()
+            refresh.clear()
+            out.write(b"K\n")
+            out.flush()
+
+    # Not a TaskGroup: on Python 3.14.3 its exit hangs when it has to cancel
+    # a waiter, which would keep the sender from ever stopping.
+    requester = asyncio.create_task(requests())
+    try:
+        index = 0
+        while True:
+            if worker.done():
+                worker.result()
+            # Also inline, so a request made before the first read is answered
+            # without waiting for the task to be scheduled.
+            if refresh.is_set():
+                refresh.clear()
+                out.write(b"K\n")
+                out.flush()
+            record = await asyncio.to_thread(read_record, source)
+            if record is None:
+                break
+            await endpoint.send(index, *record)
+            index += 1
+    finally:
+        requester.cancel()
+        with suppress(asyncio.CancelledError):
+            await requester
 
 
 class Directory:
@@ -451,6 +514,17 @@ async def main():
         action="store_true",
         help="use staggered motion repair on weak links (requires updated endpoints)",
     )
+    p.add_argument(
+        "--avcc",
+        action="store_true",
+        help="sender: stdin records '!IB' + access unit from a hardware encoder (bit 0 = keyframe); "
+        "IDR requests come back as 'K' lines on stdout; uses the replay arm",
+    )
+    p.add_argument(
+        "--records",
+        action="store_true",
+        help="viewer: stdout records '!IB' + access unit instead of the bare stream",
+    )
     args = p.parse_args()
     if args.desktop_latest:
         args.desktop_replay = True
@@ -496,6 +570,10 @@ async def main():
         p.error("desktop video budget out of range")
     if args.reserve and not args.adaptive_i420:
         p.error("--reserve requires --adaptive-i420")
+    if args.avcc and (args.role != "sender" or args.adaptive_i420 or args.desktop_i420 or args.protect):
+        p.error("--avcc is a sender input and takes no other input or protection option")
+    if args.records and args.role != "viewer":
+        p.error("--records is a viewer output")
     if args.role != "sender" and (args.protect or args.adaptive_i420 or args.desktop_i420):
         p.error("encoding options require the sender")
     secret = bytes.fromhex(os.environ.pop("NEARRTC_PAIR_KEY", ""))
@@ -510,8 +588,11 @@ async def main():
     else:
 
         async def receive(index, key, data):
-            sys.stdout.buffer.write(data)
-            sys.stdout.buffer.flush()
+            if args.records:
+                write_record(sys.stdout.buffer, key, data)
+            else:
+                sys.stdout.buffer.write(data)
+                sys.stdout.buffer.flush()
 
         refresh = asyncio.Event()
         if args.adaptive_i420 or args.desktop_i420:
@@ -519,7 +600,9 @@ async def main():
 
             motion = Motion(live=True, reserve=args.reserve)
         protection = args.protect
-        if controller:
+        if args.avcc:
+            protection = "replay"
+        elif controller:
             protection = (
                 "latest"
                 if args.desktop_latest
@@ -545,10 +628,19 @@ async def main():
             else motion.report
             if args.adaptive_i420 or (args.desktop_i420 and not args.desktop_kbps)
             else None,
-            on_refresh=refresh.set if args.adaptive_i420 or args.desktop_i420 else None,
+            on_refresh=refresh.set
+            if args.adaptive_i420 or args.desktop_i420 or args.avcc
+            else None,
         )
         if args.role == "viewer":
             await endpoint.run()
+        elif args.avcc:
+            worker = asyncio.create_task(endpoint.run())
+            try:
+                await stream_records(endpoint, sys.stdin.buffer, sys.stdout.buffer, refresh, worker)
+            finally:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
         else:
             import av
 

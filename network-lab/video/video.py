@@ -13,10 +13,10 @@ import time
 from fractions import Fraction
 from pathlib import Path
 
-import av
-import numpy as np
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+# PyAV and numpy are imported where they are used: the supervisor (resumption.py)
+# and its tests only need this module for BINARY and transport_secret.
 BINARY = Path(__file__).resolve().parents[2] / "crates/target/release" / (
     "neartc-video.exe" if os.name == "nt" else "neartc-video"
 )
@@ -34,6 +34,9 @@ def transport_secret(key):
 
 
 def encode(args, cipher, output, refresh):
+    import av
+    import numpy as np
+
     codec = av.CodecContext.create("libx264", "w")
     codec.width, codec.height = args.width, args.height
     codec.pix_fmt = "yuv420p"
@@ -93,6 +96,8 @@ def encode(args, cipher, output, refresh):
 
 
 def pictures(args, cipher, stream, pixels):
+    import av
+
     codec = av.CodecContext.create("h264", "r")
     codec.thread_count = 2
     codec.thread_type = "SLICE"
