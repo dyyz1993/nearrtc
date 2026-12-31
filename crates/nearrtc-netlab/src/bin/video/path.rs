@@ -256,6 +256,9 @@ pub(super) struct Path {
     disconnected: AtomicBool,
     refreshes: AtomicU64,
     held: AtomicU32,
+    /// kbit/s the receiver last saw a packet train arrive at; 0 until one
+    /// qualifies. Zero samples (tiny or sub-millisecond trains) keep the last.
+    link: AtomicU32,
     sender: bool,
     index: u8,
 }
@@ -282,6 +285,7 @@ impl Path {
             disconnected: AtomicBool::new(false),
             refreshes: AtomicU64::new(0),
             held: AtomicU32::new(u32::MAX),
+            link: AtomicU32::new(0),
             sender,
             index,
         }))
@@ -386,6 +390,16 @@ impl Path {
         let _ = self.write(REFRESH, &[0; 16], self.target());
     }
 
+    /// The receiver's latest rate measurement in kbit/s, 0 before the first one.
+    ///
+    /// It is the rate a train arrived at, so it reads as the link's drain rate
+    /// only while trains arrive faster than that: pace at twice this, never
+    /// below it, or the measurement follows the pacing down (each spread frame
+    /// would measure slower than the last).
+    pub fn link_kbps(&self) -> u32 {
+        self.link.load(Ordering::Acquire)
+    }
+
     pub fn refreshes(&self) -> u64 {
         self.refreshes.load(Ordering::Relaxed)
     }
@@ -457,6 +471,9 @@ impl Path {
         let mut next_idr = next_pulse;
         let mut buf = [0; MAX + 1];
         let report = std::env::var_os("NEARRTC_REPORT").is_some();
+        // Pacing by the receiver's measurement is opt-in: every baseline so
+        // far was taken with the fixed 8 ms spread.
+        let pace = std::env::var_os("NEARRTC_PACE").is_some();
         let origin = Instant::now();
         let mut received = 0u64;
         let mut latest = 0u32;
@@ -636,6 +653,9 @@ impl Path {
                     let ms = u32::from_be_bytes(data[12..16].try_into().unwrap());
                     if data.len() == 20 {
                         let sample = u32::from_be_bytes(data[16..].try_into().unwrap());
+                        if sample != 0 && pace {
+                            self.link.store(sample, Ordering::Release);
+                        }
                         eprintln!("ack {id} {bytes} {ms} {sample}");
                     } else {
                         eprintln!("ack {id} {bytes} {ms}");
