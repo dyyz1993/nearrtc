@@ -64,7 +64,10 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
                 script: settings.lab + "/resumption.py",
                 directory: settings.directory, local: settings.local, keyHex: settings.keyHex
             )
-            supervisor.onKeyframeRequest = { [weak self] in self?.encoder.forceKeyframe = true }
+            supervisor.onKeyframeRequest = { [weak self] in
+                log("keyframe request")
+                self?.encoder.forceKeyframe = true
+            }
             supervisor.onExit = { status in log("supervisor exited \(status)") }
             try supervisor.start()
             self.supervisor = supervisor
@@ -105,9 +108,9 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         stats = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
-            log(String(format: "host-stats frames=%d kbps=%.0f sent=%d injected=%d encoder=%@",
-                       self.frames, Double(self.bytes) * 8 / 1000 / 2, self.supervisor?.sentFrames ?? 0, self.input.injected,
-                       self.encoder.hardware ? "hardware" : "software"))
+            log(String(format: "host-stats frames=%d kbps=%.0f sent=%d skipped=%d injected=%d encoder=%@",
+                       self.frames, Double(self.bytes) * 8 / 1000 / 2, self.supervisor?.sentFrames ?? 0, self.encoder.skipped,
+                       self.input.injected, self.encoder.hardware ? "hardware" : "software"))
             self.frames = 0
             self.bytes = 0
         }

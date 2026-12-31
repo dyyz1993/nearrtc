@@ -29,6 +29,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var excluded: [SCWindow] = []
     private let queue = DispatchQueue(label: "neartc.capture", qos: .userInteractive)
     private var pending = 0
+    private(set) var skipped = 0
     private var sequence: Int64 = 0
     private var lumaChecked = false
 
@@ -38,7 +39,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let display = content.displays.first else { throw Failure("no display to capture") }
         self.display = display
         let height = wanted * display.height / display.width
-        try prepare(width: wanted, height: height, kbps: kbps)
+        try prepare(width: wanted, height: height, fps: fps, kbps: kbps)
         let configuration = SCStreamConfiguration()
         configuration.width = wanted
         configuration.height = height
@@ -58,7 +59,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// No permissions needed: the same encoder fed by drawn frames.
     func startSynthetic(width: Int, height: Int, fps: Int, kbps: Int) throws {
-        try prepare(width: width, height: height, kbps: kbps)
+        try prepare(width: width, height: height, fps: fps, kbps: kbps)
         let source = try SyntheticSource(width: width, height: height)
         source.onFrame = { [weak self] buffer in self?.submit(buffer, time: CMTime(seconds: monotonic(), preferredTimescale: 1_000_000_000)) }
         source.start(fps: fps)
@@ -86,7 +87,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         return content.windows.filter { $0.owningApplication?.applicationName == app }
     }
 
-    private func prepare(width: Int, height: Int, kbps: Int) throws {
+    private func prepare(width: Int, height: Int, fps: Int, kbps: Int) throws {
         self.width = width
         self.height = height
         var session: VTCompressionSession?
@@ -102,7 +103,9 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         try set(session, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel)
         try set(session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
         try set(session, kVTCompressionPropertyKey_AverageBitRate, kCFNumberInt(kbps * 1000))
-        try set(session, kVTCompressionPropertyKey_MaxKeyFrameInterval, kCFNumberInt(0))
+        // A keyframe every two seconds as in the lab bench: a viewer that
+        // pairs late, or loses one, never waits longer than that.
+        try set(session, kVTCompressionPropertyKey_MaxKeyFrameInterval, kCFNumberInt(fps * 2))
         // Not every encoder takes this one (the macOS 26 hardware encoder
         // answers -12900); it only bounds latency, so a refusal is logged.
         let delay = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: kCFNumberInt(1))
@@ -137,7 +140,10 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let session else { return }
         // Never let the encoder queue grow: if two frames are still being
         // encoded, this one is already stale for a live desktop.
-        guard pending < 2 else { return }
+        guard pending < 2 else {
+            skipped += 1
+            return
+        }
         if !lumaChecked {
             // A capture that is not allowed can deliver frames that are all
             // black; that is not a working capture, so say so once.
