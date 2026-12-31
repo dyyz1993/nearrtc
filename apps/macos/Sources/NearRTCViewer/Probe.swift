@@ -72,6 +72,13 @@ final class Probe {
         queue.async { [self] in
             defer { last = luma }
             guard let previous = last, abs(luma - previous) > 0.4 else { return }
+            // A click whose flip takes this long is a stall, not a latency sample.
+            let now = monotonic()
+            missed += pendingLock.withLock { () -> Int in
+                let before = pending.count
+                pending.removeAll { now - $0.sent > 3 }
+                return before - pending.count
+            }
             guard let probe = pendingLock.withLock({ pending.isEmpty ? nil : pending.removeFirst() }) else {
                 missed += 1
                 return

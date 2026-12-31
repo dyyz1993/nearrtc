@@ -71,6 +71,25 @@ line per measured click, a `viewer-summary` line on exit (`median_ms`,
 `p95_ms`, `max_ms`, `missed`). `capture-luma` is the mean brightness of the
 first captured frame: near 0 means the capture is not really allowed.
 
+### Two-host and weak-path runs
+
+The host passes `--shape <text>` and `--arm quick|replay|latest` to the sender
+(the two-host bench's user-space shaper and the lab's protection arms; the
+shaper's address is what the directory hands out, so both directions go through
+it), and has three knobs for the sender's own bursts, which are what breaks a
+rate-limited path (see `docs/VIDEO_APP_CROSS_ZH.md`):
+
+- `--min-idr-ms` — forced keyframes no closer than this (the receiver asks
+  often under loss);
+- `--rate-limit-pct` — VideoToolbox `DataRateLimits`, at most this share of
+  the target bitrate per second; 100 is what kept a 5 Mbps capped path alive;
+- `--kbps` — the encoder's average target.
+
+`host-stats` carries `keys=`, `idr_req=`, `key_kb=` and `max_au_kb=` so a
+keyframe storm or an oversized IDR is visible; the sender's `shaper-stats`
+line (`overflow` against `lost`, `peak_backlog_ms`) tells a queue blown by
+bursts from plain loss.
+
 ## Permissions
 
 The host needs **Screen Recording** (capture) and **Accessibility** (CGEvent

@@ -9,6 +9,9 @@ import NearRTCWires
 //                --directory <ip:port> --local <ip:port> [--input-port 45790]
 //                [--kbps 8000] [--fps 30] [--width 1920] [--animate] [--exclude-app NearRTCViewer]
 //                [--source synthetic --height 1080] [--log-file <path>] [--probe-window never]
+//                [--shape 'delay=0,loss=1,rate=1000,queue=230'] [--arm quick|replay|latest]   (two-host runs)
+//                [--min-idr-ms 500]   forced IDRs no closer than this (the receiver asks often under loss)
+//                [--rate-limit-pct 150]   DataRateLimits: at most this share of the target bitrate per second (0 = off)
 //
 // `--source synthetic` needs no permissions: drawn frames go through the same
 // encoder and transport, and viewer clicks flip the probe block in the frames.
@@ -53,6 +56,7 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     private var frames = 0
     private var bytes = 0
     private var keys = 0
+    private var keyframeRequests = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         log("host pid \(ProcessInfo.processInfo.processIdentifier) source \(synthetic ? "synthetic" : "screen") \(CommandLine.arguments.dropFirst().joined(separator: " "))")
@@ -61,18 +65,23 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         let probeView = probe?.contentView as? ProbeView
         do {
+            var extra: [String] = []
+            if let shape = options.string("shape") { extra += ["--shape", shape] }
+            if let arm = options.string("arm") { extra += ["--arm", arm] }
             let supervisor = try Supervisor(
                 python: settings.python,
                 script: settings.lab + "/resumption.py",
-                directory: settings.directory, local: settings.local, keyHex: settings.keyHex
+                directory: settings.directory, local: settings.local, keyHex: settings.keyHex, extra: extra
             )
             supervisor.onKeyframeRequest = { [weak self] in
-                log("keyframe request")
+                self?.keyframeRequests += 1
                 self?.encoder.forceKeyframe = true
             }
             supervisor.onExit = { status in log("supervisor exited \(status)") }
             try supervisor.start()
             self.supervisor = supervisor
+            encoder.minKeyframeInterval = Double(options.int("min-idr-ms", 500)) / 1000
+            encoder.rateLimit = Double(options.int("rate-limit-pct", 0)) / 100
             encoder.onFrame = { [weak self] unit, key in
                 guard let self else { return }
                 self.supervisor?.send(key: key, unit)
@@ -113,19 +122,34 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         stats = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
-            log(String(format: "host-stats frames=%d keys=%d kbps=%.0f sent=%d drawn=%d silent=%d skipped=%d encdropped=%d injected=%d encoder=%@",
-                       self.frames, self.keys, Double(self.bytes) * 8 / 1000 / 2, self.supervisor?.sentFrames ?? 0, self.encoder.synthetic?.drawn ?? 0, self.encoder.silent, self.encoder.skipped, self.encoder.encoderDrops,
+            log(String(format: "host-stats frames=%d keys=%d idr_req=%d kbps=%.0f key_kb=%d max_au_kb=%d sent=%d drawn=%d silent=%d skipped=%d encdropped=%d injected=%d encoder=%@",
+                       self.frames, self.keys, self.keyframeRequests, Double(self.bytes) * 8 / 1000 / 2, self.encoder.keyBytes / 1024, self.encoder.maxUnit / 1024, self.supervisor?.sentFrames ?? 0, self.encoder.synthetic?.drawn ?? 0, self.encoder.silent, self.encoder.skipped, self.encoder.encoderDrops,
                        self.input.injected, self.encoder.hardware ? "hardware" : "software"))
             self.frames = 0
             self.bytes = 0
             self.keys = 0
+            self.keyframeRequests = 0
             self.encoder.resetCounters()
         }
         if let text = options.string("run-seconds"), let seconds = Double(text) {
-            limit = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in exit(0) }
+            limit = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self?.shutdown() }
         }
         signal(SIGINT) { _ in exit(0) }
         signal(SIGTERM) { _ in exit(0) }
+    }
+
+    /// The run timer: stop the supervisor with SIGTERM so it prints its shaper
+    /// counters, give the log a moment to catch them, then leave.
+    func shutdown() -> Never {
+        stats?.invalidate()
+        refilter?.invalidate()
+        limit?.invalidate()
+        encoder.stop()
+        supervisor?.stop()
+        input.stop()
+        Thread.sleep(forTimeInterval: 0.8)
+        log("host done")
+        exit(0)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

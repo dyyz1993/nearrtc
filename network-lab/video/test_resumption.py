@@ -177,6 +177,15 @@ class RecordLoopbackTests(unittest.IsolatedAsyncioTestCase):
     async def test_records_cross_the_real_transport(self):
         """Opaque access units in app records: every frame after the first IDR
         that follows the pairing arrives, in order, with its keyframe bit."""
+        await self.loopback()
+
+    async def test_shaped_sender_goes_through_the_forwarder(self):
+        """With --shape the worker talks to a local forwarder (no loss here, so
+        the frames still arrive whole) and the sender reports the forwarder and
+        its counters."""
+        await self.loopback("--shape", "delay=10,loss=0,rate=50000", shaped=True)
+
+    async def loopback(self, *sender_extra, shaped=False):
         key = os.urandom(32).hex()
         directory = Directory(bytes.fromhex(key))
         server = await asyncio.start_server(directory.handle, "127.0.0.1", 0)
@@ -214,9 +223,10 @@ class RecordLoopbackTests(unittest.IsolatedAsyncioTestCase):
                 "--local",
                 f"127.0.0.1:{local[1]}",
                 "--avcc",
+                *sender_extra,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE if shaped else asyncio.subprocess.DEVNULL,
                 env=env,
             )
             frames = [
@@ -250,9 +260,19 @@ class RecordLoopbackTests(unittest.IsolatedAsyncioTestCase):
                             break
             finally:
                 feeder.cancel()
-                for proc in (sender, viewer):
-                    proc.kill()
+                # SIGTERM lets a shaped sender print its counters on the way out.
+                sender.terminate()
+                viewer.kill()
+                waits = [asyncio.create_task(proc.wait()) for proc in (sender, viewer)]
+                await asyncio.wait(waits, timeout=5)
+                sender.kill()  # only if the orderly exit above did not end it
                 await asyncio.gather(sender.wait(), viewer.wait(), feeder, return_exceptions=True)
+                reported = (await sender.stderr.read()).decode() if shaped else ""
+            if shaped:
+                self.assertIn("shaper delay=10,loss=0", reported)
+                stats = next((line for line in reported.splitlines() if line.startswith("shaper-stats ")), "")
+                # The datagrams really went through it (the worker's peer never migrated).
+                self.assertRegex(stats, r'"host_to_viewer": \{"in": [1-9]\d*')
             first = index_of(received[0])
             self.assertTrue(received[0][0])
             self.assertGreaterEqual(len(received), 200)

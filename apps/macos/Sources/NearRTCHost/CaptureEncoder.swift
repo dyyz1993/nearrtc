@@ -14,6 +14,17 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     var onFrame: ((Data, Bool) -> Void)?
     /// Set by the transport; the next frame is forced to be an IDR.
     var forceKeyframe = false
+    /// Keyframes (forced or periodic) at most this far apart: a receiver under
+    /// loss asks again and again, and a storm of IDRs is itself congestion.
+    var minKeyframeInterval = 0.5
+    /// Instantaneous rate cap as a multiple of the target over one second
+    /// (VideoToolbox DataRateLimits); 0 leaves it to the encoder. AverageBitRate
+    /// alone lets the encoder spend a static desktop's savings on one huge IDR.
+    var rateLimit = 0.0
+    /// Bytes of the largest access unit / of all keyframes since the last reset.
+    private(set) var maxUnit = 0
+    private(set) var keyBytes = 0
+    private var lastKeyframeAt = -1.0
     private(set) var width = 0
     private(set) var height = 0
     private(set) var hardware = false
@@ -76,6 +87,8 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         skipped = 0
         encoderDrops = 0
         silent = 0
+        maxUnit = 0
+        keyBytes = 0
     }
 
     func stop() {
@@ -114,6 +127,11 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         try set(session, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel)
         try set(session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
         try set(session, kVTCompressionPropertyKey_AverageBitRate, kCFNumberInt(kbps * 1000))
+        if rateLimit > 0 {
+            let limits = [NSNumber(value: Double(kbps) * 1000 * rateLimit / 8), NSNumber(value: 1.0)] as CFArray
+            let status = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: limits)
+            if status != noErr { log("encoder refuses DataRateLimits (\(status))") }
+        }
         // A keyframe every two seconds as in the lab bench: a viewer that
         // pairs late, or loses one, never waits longer than that.
         try set(session, kVTCompressionPropertyKey_MaxKeyFrameInterval, kCFNumberInt(fps * 2))
@@ -161,8 +179,12 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
             lumaChecked = true
             log("capture-luma \(String(format: "%.3f", Self.averageLuma(pixelBuffer)))")
         }
-        let key = forceKeyframe
-        forceKeyframe = false
+        let now = monotonic()
+        let key = forceKeyframe && (lastKeyframeAt < 0 || now - lastKeyframeAt >= minKeyframeInterval)
+        if key {
+            forceKeyframe = false
+            lastKeyframeAt = now
+        }
         pending += 1
         sequence += 1
         let properties = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary : nil
@@ -181,6 +203,11 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
                     self.silent += 1
                     return
                 }
+                if key {
+                    self.lastKeyframeAt = monotonic()
+                    self.keyBytes += unit.count
+                }
+                self.maxUnit = max(self.maxUnit, unit.count)
                 self.onFrame?(unit, key)
             }
         if status != noErr {
