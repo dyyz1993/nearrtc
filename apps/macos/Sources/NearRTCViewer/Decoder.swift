@@ -48,7 +48,7 @@ final class H264Decoder {
             allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: count, blockAllocator: kCFAllocatorDefault,
             customBlockSource: nil, offsetToData: 0, dataLength: count, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block
         ) == noErr, let block else { return }
-        unit.withUnsafeBytes { bytes in
+        unit.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
             _ = CMBlockBufferReplaceDataBytes(with: bytes.baseAddress!.assumingMemoryBound(to: CChar.self), blockBuffer: block, offsetIntoDestination: 0, dataLength: count)
         }
         sequence += 1
@@ -119,8 +119,9 @@ final class H264Decoder {
             blob.append(set)
         }
         var description: CMVideoFormatDescription?
-        try blob.withUnsafeBytes { raw in
-            var pointers = offsets.map { raw.baseAddress!.advanced(by: $0).assumingMemoryBound(to: UInt8.self) }
+        try blob.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            guard let base = raw.baseAddress else { throw Failure("empty parameter sets") }
+            var pointers: [UnsafePointer<UInt8>] = offsets.map { base.advanced(by: $0).assumingMemoryBound(to: UInt8.self) }
             let status = CMVideoFormatDescriptionCreateFromH264ParameterSets(
                 allocator: kCFAllocatorDefault, parameterSetCount: sets.count, parameterSetPointers: &pointers,
                 parameterSetSizes: sets.map(\.count), nalUnitHeaderLength: 4, formatDescriptionOut: &description
