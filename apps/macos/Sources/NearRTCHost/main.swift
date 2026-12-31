@@ -61,8 +61,8 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     private var bytes = 0
     private var keys = 0
     private var keyframeRequests = 0
-    private let brightLock = NSLock()
-    private var probeState: (count: Int, bright: Bool, toggle: Double)?
+    private let probeLock = NSLock()
+    private var probeState: (count: Int, level: Double, toggle: Double)?
     private var lastTick = 0.0
     private var stall: Timer?
 
@@ -73,17 +73,17 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         let probeView = probe?.contentView as? ProbeView
         if options.flags.contains("diag-capture") {
-            probeView?.onFlip = { [weak self] count, bright, at in
+            probeView?.onFlip = { [weak self] count, level, at in
                 guard let self else { return }
-                self.brightLock.lock()
-                self.probeState = (count, bright, at)
-                self.brightLock.unlock()
+                self.probeLock.lock()
+                self.probeState = (count, level, at)
+                self.probeLock.unlock()
             }
             probeView?.onDraw = { count in log("probe-draw {\"n\":\(count),\"t\":\(String(format: "%.6f", monotonic()))}") }
             encoder.probeState = { [weak self] in
                 guard let self else { return nil }
-                self.brightLock.lock()
-                defer { self.brightLock.unlock() }
+                self.probeLock.lock()
+                defer { self.probeLock.unlock() }
                 return self.probeState
             }
             // A main thread held up for half a second or more is the one thing

@@ -4,17 +4,41 @@ import Foundation
 import NearRTCWires
 
 /// Input-to-screen latency: click the host's probe target every so often and
-/// time from the click leaving this machine to the frame that shows the
-/// flip actually being presented. Both stamps are on the viewer's own clock.
+/// time from the click leaving this machine to the frame that shows that
+/// click actually being presented. Both stamps are on the viewer's own clock.
+///
+/// The host's probe window paints its surround at `HostProbe.level` grey for
+/// click count mod 10, so a frame names the click it shows and the pairing is
+/// exact. A surround that only flips (the synthetic source) is paired the old
+/// way, each flip with the oldest click still waiting — which any flip the
+/// viewer never saw (video starting after the clicks, a gap, two clicks in
+/// one frame) shifted for the rest of the run: the "constant 2 s late" that
+/// rounds 2 and 3 chased was this, at 1 s per unseen click.
+enum HostProbe {
+    static func level(for count: Int) -> Double { 0.10 + 0.08 * Double(count % 10) }
+    /// The count a surround of this luma shows, nil for black or white.
+    static func count(inLuma luma: Double) -> Int? {
+        let steps = (luma - 0.10) / 0.08
+        let count = Int(steps.rounded())
+        guard (0...9).contains(count), abs(steps - Double(count)) < 0.45 else { return nil }
+        return count
+    }
+}
+
 final class Probe {
     var send: ((InputEvent) -> Void)?
     var ready: () -> Bool = { false }
+    /// No click before a frame was shown within this time: a click whose flip
+    /// lands before the video starts has no frame to be seen in.
+    var freshLimit = 0.5
     private let interval: Double
     private let queue = DispatchQueue(label: "neartc.probe")
     private var timer: DispatchSourceTimer?
     private var pending: [(id: Int, sent: Double)] = []
     private var flip: (sequence: Int, probe: (id: Int, sent: Double))?
     private var last: Double?
+    private var lastCount: Int?
+    private var lastPresented: Double?
     private var id = 0
     private(set) var samples: [Double] = []
     private(set) var missed = 0
@@ -38,7 +62,7 @@ final class Probe {
     }
 
     private func click() {
-        guard ready() else { return }
+        guard ready(), let lastPresented, monotonic() - lastPresented < freshLimit else { return }
         id += 1
         let sent = monotonic()
         send?(InputEvent(kind: .button, x: 0.5, y: 0.5, button: 0, down: 1))
@@ -70,15 +94,24 @@ final class Probe {
             }
         }
         queue.async { [self] in
-            defer { last = luma }
-            guard let previous = last, abs(luma - previous) > 0.4 else { return }
-            // A click whose flip takes this long is a stall, not a latency sample.
-            let now = monotonic()
-            missed += pendingLock.withLock { () -> Int in
-                let before = pending.count
-                pending.removeAll { now - $0.sent > 3 }
-                return before - pending.count
+            defer {
+                last = luma
+                lastCount = HostProbe.count(inLuma: luma)
             }
+            let now = monotonic()
+            if let count = HostProbe.count(inLuma: luma) {
+                guard count != lastCount else { return }
+                expire(now)
+                // The frame shows click `count`: pair it with that click, and
+                // with nothing when that click is gone (the video skipped it).
+                guard let probe = pendingLock.withLock({ pending.first { $0.id % 10 == count } }) else { return }
+                pendingLock.withLock { pending.removeAll { $0.id == probe.id } }
+                flip = (sequence, probe)
+                return
+            }
+            guard let previous = last, abs(luma - previous) > 0.4 else { return }
+            // A flip that names nothing (the synthetic source): the oldest click.
+            expire(now)
             guard let probe = pendingLock.withLock({ pending.isEmpty ? nil : pending.removeFirst() }) else {
                 missed += 1
                 return
@@ -87,9 +120,19 @@ final class Probe {
         }
     }
 
+    /// A click whose flip takes this long is a stall, not a latency sample.
+    private func expire(_ now: Double) {
+        missed += pendingLock.withLock { () -> Int in
+            let before = pending.count
+            pending.removeAll { now - $0.sent > 3 }
+            return before - pending.count
+        }
+    }
+
     /// Render queue: the frame carrying the flip reached the screen.
     func presented(sequence: Int, at time: Double) {
         queue.async { [self] in
+            lastPresented = time
             guard let flip, flip.sequence == sequence else { return }
             let probe = flip.probe
             self.flip = nil

@@ -39,8 +39,8 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     /// `captureLagLimit` behind the screen for two seconds running.
     var captureWatchdog = false
     var captureLagLimit = 0.4
-    /// Diagnostics: the probe view's state after each flip (count, bright, time).
-    var probeState: (() -> (count: Int, bright: Bool, toggle: Double)?)?
+    /// Diagnostics: the probe view's state after each click (count, grey level, time).
+    var probeState: (() -> (count: Int, level: Double, toggle: Double)?)?
     /// Worst encode latency of the current stats interval, in ms.
     private var encodeMs = 0.0
     private var submittedAt: [Int64: Double] = [:]
@@ -49,7 +49,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var lagSecond = 0.0
     private var slowSeconds = 0
     private var rebuilding = false
-    private var capturedBright: Bool?
+    private var capturedLevel: Double?
     private let statsLock = NSLock()
 
     private var session: VTCompressionSession?
@@ -171,15 +171,15 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         let lag = now - CMTimeGetSeconds(pts)
         let state = probeState?()
         if state != nil {
-            // The probe block as this frame shows it: its first appearance
-            // dates the flip on the screen clock against the flip call.
+            // The probe surround as this frame shows it: a click's grey first
+            // appearing dates it on the screen clock against the click call.
             let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
             let short = min(width, height)
-            let bright = Self.luma(buffer, at: (width / 2 + short / 8, height / 2 + short / 8)) > 0.5
+            let level = Self.luma(buffer, at: (width / 2 + short / 8, height / 2 + short / 8))
             statsLock.lock()
-            if bright != capturedBright {
-                capturedBright = bright
-                if let (count, wanted, toggle) = state, bright == wanted {
+            if capturedLevel == nil || abs(level - (capturedLevel ?? 0)) > 0.03 {
+                capturedLevel = level
+                if let (count, wanted, toggle) = state, abs(level - wanted) < 0.03 {
                     log(String(format: "capture-flip {\"n\":%d,\"pts_after_toggle_ms\":%.0f,\"lag_ms\":%.0f,\"t\":%.3f}", count, (CMTimeGetSeconds(pts) - toggle) * 1000, lag * 1000, now))
                 }
             }

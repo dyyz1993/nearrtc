@@ -104,19 +104,29 @@ controller that never moved is visible; the sender's `shaper-stats` line
 (`overflow` against `lost`, `peak_backlog_ms`) tells a queue blown by bursts
 from plain loss.
 
-### The constant two seconds late
+### The probe measures the click it names
 
-Some runs (6 of 37 on 2026-12-31) end up with the picture a constant ~2 s
-behind the screen at every frame rate, with the transport carrying no backlog
-(`docs/VIDEO_APP_CTL_ZH.md` §3.4). `--diag-capture` dates every probe flip
-three ways — `probe-toggle` (the call), `probe-draw` (the draw that first shows
-it), `capture-flip` (the first captured frame that shows it, with the frame's
-screen timestamp against the flip call) — and logs `capture-lag` every second
-(the median age of the last two seconds of frames, screen timestamp to
-arrival); `main-stall` marks a main thread held up for half a second or more.
-`--capture-watchdog` rebuilds the screen stream when that median age stays
-over 400 ms for two seconds (`capture-rebuild`), which is the candidate fix if
-the lag turns out to live in the capture.
+The probe window paints its surround at `0.10 + 0.08 × (count mod 10)` grey, so
+every frame says which click it shows; the viewer reads that off the patch it
+samples and times that click's send-to-present. Until round 4 the surround
+only flipped, and the viewer paired each flip with the oldest click still
+waiting: any flip the viewer never saw — video that started after the clicks
+(1 of 4 loopback runs, pairing 1.3 s late), a gap, two clicks inside one
+captured frame — shifted the pairing by one click interval for the rest of the
+run. That was the "picture a constant 2 s late" of rounds 2 and 3 (6 of 37
+runs): at 30 ms from click to capture and no backlog anywhere, only the probe's
+bookkeeping was late. Clicks now also wait for a frame shown within the last
+half second, and a click whose frame never comes is counted as missed, never
+paired with the next flip. The synthetic source's plain flip is still paired
+the old way.
+
+`--diag-capture` dates every click three ways — `probe-click` (the call),
+`probe-draw` (the draw that first shows it), `capture-flip` (the first captured
+frame that shows it, with the frame's screen timestamp against the call) — and
+logs `capture-lag` every second (the median age of the last two seconds of
+frames, screen timestamp to arrival); `main-stall` marks a main thread held up
+for half a second or more. `--capture-watchdog` rebuilds the screen stream
+when that median age stays over 400 ms for two seconds (`capture-rebuild`).
 
 ## Permissions
 
