@@ -227,12 +227,16 @@ class RecordLoopbackTests(unittest.IsolatedAsyncioTestCase):
                 for is_key, unit in frames:
                     sender.stdin.write(RECORD.pack(len(unit), KEYFRAME if is_key else 0) + unit)
                 await sender.stdin.drain()
+
+                async def next_record(stream):
+                    # `read_record` for an asyncio pipe: the same `!IB` header.
+                    length, flags = RECORD.unpack(await stream.readexactly(RECORD.size))
+                    return bool(flags & KEYFRAME), await stream.readexactly(length)
+
                 received = []
                 async with asyncio.timeout(20):
                     while len(received) < len(frames):
-                        record = await asyncio.to_thread(read_record, viewer.stdout)
-                        self.assertIsNotNone(record)
-                        received.append(record)
+                        received.append(await next_record(viewer.stdout))
             finally:
                 for proc in (sender, viewer):
                     proc.kill()
