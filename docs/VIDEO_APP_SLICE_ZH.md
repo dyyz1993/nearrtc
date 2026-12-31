@@ -2,7 +2,7 @@
 
 **给谁看**：要决定「NearRTC 视频接到真实应用里离产品还有多远」的人，以及要接着做接入的工程师。读完知道：真实采集管线现在量出来是什么样、怎么复现、哪些数字还没量到。
 
-分支 `feature/video-app`，代码在 `apps/macos`（Swift）和 `network-lab/video/resumption.py`（新增两种记录模式）。数字全部来自 2026-12-31 在舰队 mac-2 上的同机回环实测，证据在 `~/.agents/projects/nearrtc/video-app-slice-1231/mac-2/`（日志、CPU 采样、观看端解码帧截图）。
+分支 `feature/video-app`，代码在 `apps/macos`（Swift）和 `network-lab/video/resumption.py`（新增两种记录模式）。数字全部来自 2026-12-31 在舰队 mac-2 上的同机回环实测，证据在 `~/.agents/projects/nearrtc/video-app-slice-1231/mac-2/`（日志、CPU 采样、观看端解码帧截图）。跨机与弱网的第二轮见 [VIDEO_APP_CROSS_ZH.md](VIDEO_APP_CROSS_ZH.md)。
 
 ## 1. 一句话
 
