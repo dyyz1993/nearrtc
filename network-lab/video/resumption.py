@@ -20,6 +20,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from sps import restrict
 from video import BINARY, transport_secret
 
 # IPv4 lab endpoints. The entry covers role, boot ID, advertised IP and port.
@@ -407,6 +408,10 @@ class Endpoint:
     async def send(self, index, key, payload, *, eco=False, hold=False, wide=False):
         if not self.ready.is_set() or (self.wait_key and not key):
             return False
+        if key:
+            # The parameter sets ride with the keyframe, and this is the last
+            # place that sees them in the clear: the worker only gets ciphertext.
+            payload = restrict(payload)
         if len(payload) > LIMIT:
             raise ValueError("oversize access unit")
         flags = (KEYFRAME if key else 0) | (ECO if eco else 0) | (HOLD if eco and hold else 0)

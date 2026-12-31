@@ -40,5 +40,5 @@ jobs:
           python-version: "3.12"
       - uses: actions/checkout@v4
       - name: Test the bench (stdlib only)
-        run: python -B -m unittest test_bench_shaper test_bench_merge test_bench_channel test_refine
+        run: python -B -m unittest test_bench_shaper test_bench_merge test_bench_channel test_refine test_sps
         working-directory: network-lab/video
