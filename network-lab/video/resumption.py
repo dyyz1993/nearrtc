@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import hmac
 import json
+import math
 import os
 import signal
 import socket
@@ -748,6 +749,7 @@ async def main():
                     endpoint.event("shaper-stats " + json.dumps(dict(endpoint.forwarder.stats(), shape=str(shape))))
 
             async def budget_lines():
+                ticks = 0
                 while True:
                     await asyncio.sleep(0.25)
                     kbps = budget.poll()
@@ -756,6 +758,14 @@ async def main():
                         out = sys.stdout.buffer
                         out.write(f"B {kbps}\n".encode())
                         out.flush()
+                    # Twice a second, what the controller sees: the inputs to
+                    # the next decision, for reading a limit cycle afterwards.
+                    ticks += 1
+                    if ticks % 2 == 0:
+                        endpoint.event(
+                            f"budget-state age_ms={budget.last_age * 1000:.0f} floor_ms={budget.floor * 1000 if budget.floor < math.inf else -1:.0f} "
+                            f"sample={budget.last_sample} capacity={budget.capacity} hot={budget.hot} target={budget.target}"
+                        )
 
             main_task = asyncio.current_task()
 

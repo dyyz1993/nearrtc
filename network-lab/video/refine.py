@@ -253,6 +253,7 @@ class Budget:
         self.units = deque()
         self.ages = deque()
         self.hot = 0
+        self.last_age = self.last_sample = 0
         self.last_cut = -math.inf
         self.last_raise = clock()
         self.reason = "start"
@@ -293,6 +294,7 @@ class Budget:
                     self.hot = 0
                     self.capacity = None
             self.previous = (ms, total)
+            self.last_age, self.last_sample = age, sample
             # The floor is learned while sending only: an idle age says
             # nothing about the path.
             active = len(self.recent) >= 8
