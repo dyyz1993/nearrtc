@@ -126,10 +126,24 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             self.encoder.resetCounters()
         }
         if let text = options.string("run-seconds"), let seconds = Double(text) {
-            limit = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in exit(0) }
+            limit = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self?.shutdown() }
         }
         signal(SIGINT) { _ in exit(0) }
         signal(SIGTERM) { _ in exit(0) }
+    }
+
+    /// The run timer: stop the supervisor with SIGTERM so it prints its shaper
+    /// counters, give the log a moment to catch them, then leave.
+    func shutdown() -> Never {
+        stats?.invalidate()
+        refilter?.invalidate()
+        limit?.invalidate()
+        encoder.stop()
+        supervisor?.stop()
+        input.stop()
+        Thread.sleep(forTimeInterval: 0.8)
+        log("host done")
+        exit(0)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

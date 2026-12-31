@@ -50,7 +50,7 @@ final class Supervisor {
         }
         // Not the records queue: its reader never returns, and on one serial
         // queue this one would never start (the pipe would fill and stall the supervisor).
-        DispatchQueue(label: "neartc.supervisor-stderr", qos: .utility).async { [self] in
+        DispatchQueue(label: "neartc.supervisor-stderr", qos: .utility).async {
             while true {
                 let data = errors.fileHandleForReading.availableData
                 if data.isEmpty { break }
