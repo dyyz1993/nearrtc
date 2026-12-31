@@ -317,8 +317,13 @@ class Endpoint:
 
     async def consume(self, proc):
         async def logs():
+            acks = 0
             async for line in proc.stderr:
                 if line.startswith(b"ack ") and self.on_report:
+                    acks += 1
+                    if self.pace and acks % 40 == 1:
+                        # What the controller is fed, every fortieth report.
+                        self.event("ack-sample " + line.decode().strip())
                     self.feedback(time.monotonic(), *map(int, line.split()[1:]))
                 elif line.startswith(b"repaired="):
                     self.repaired += int(line.partition(b"=")[2])
@@ -764,7 +769,7 @@ async def main():
                     if ticks % 2 == 0:
                         endpoint.event(
                             f"budget-state age_ms={budget.last_age * 1000:.0f} floor_ms={budget.floor * 1000 if budget.floor < math.inf else -1:.0f} "
-                            f"sample={budget.last_sample} capacity={budget.capacity} hot={budget.hot} target={budget.target}"
+                            f"sample={budget.last_sample} samples={budget.samples} capacity={budget.capacity} hot={budget.hot} target={budget.target}"
                         )
 
             main_task = asyncio.current_task()

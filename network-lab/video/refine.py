@@ -254,6 +254,7 @@ class Budget:
         self.ages = deque()
         self.hot = 0
         self.last_age = self.last_sample = 0
+        self.samples = 0
         self.last_cut = -math.inf
         self.last_raise = clock()
         self.reason = "start"
@@ -304,6 +305,7 @@ class Budget:
                     self.ages.popleft()
                 self.floor = min(a for _, a in self.ages)
             if sample:
+                self.samples += 1
                 self.capacity = max(150, min(sample, 12000))
             # The largest frame of the last two seconds (a keyframe) takes
             # its serialization time through the link on its own.
