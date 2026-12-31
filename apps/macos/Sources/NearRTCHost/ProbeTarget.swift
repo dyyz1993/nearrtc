@@ -10,9 +10,10 @@ final class ProbeView: NSView {
     private var count = 0
     private var tick = 0
     private var timer: Timer?
-    /// Diagnostics (`--diag-capture`): the state after each flip, and when the
-    /// flip reached the screen (the draw that first shows it).
-    var onFlip: ((Bool) -> Void)?
+    /// Diagnostics (`--diag-capture`): the state after each flip (count,
+    /// bright, time), and when the flip reached the screen (the draw that
+    /// first shows it).
+    var onFlip: ((Int, Bool, Double) -> Void)?
     var onDraw: ((Int) -> Void)?
     /// Continuous change on screen when true, so the capture has steady motion
     /// to carry instead of only reacting to clicks.
@@ -40,7 +41,7 @@ final class ProbeView: NSView {
         bright.toggle()
         needsDisplay = true
         log("probe-toggle {\"n\":\(count),\"bright\":\(bright),\"t\":\(String(format: "%.6f", monotonic()))}")
-        onFlip?(bright)
+        onFlip?(count, bright, monotonic())
     }
 
     override func draw(_ dirtyRect: NSRect) {

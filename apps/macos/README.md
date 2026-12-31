@@ -97,11 +97,26 @@ rate needs instead of a fixed 8 ms, so a shaper's queue never sees a burst.
 Without `--rate-control` nothing changes: the lab's baselines were taken with
 the 8 ms spread. The sender logs each move as `budget <kbps> kbps: <why>`.
 
-`host-stats` carries `keys=`, `idr_req=`, `key_kb=`, `max_au_kb=` and the
-encoder's current `target=` so a keyframe storm, an oversized IDR or a
+`host-stats` carries `keys=`, `idr_req=`, `key_kb=`, `max_au_kb=`, the
+encoder's current `target=`, the worst `enc_ms=` (submit to callback) and
+`rebuilds=` so a keyframe storm, an oversized IDR, a slow encoder or a
 controller that never moved is visible; the sender's `shaper-stats` line
 (`overflow` against `lost`, `peak_backlog_ms`) tells a queue blown by bursts
 from plain loss.
+
+### The constant two seconds late
+
+Some runs (6 of 37 on 2026-12-31) end up with the picture a constant ~2 s
+behind the screen at every frame rate, with the transport carrying no backlog
+(`docs/VIDEO_APP_CTL_ZH.md` §3.4). `--diag-capture` dates every probe flip
+three ways — `probe-toggle` (the call), `probe-draw` (the draw that first shows
+it), `capture-flip` (the first captured frame that shows it, with the frame's
+screen timestamp against the flip call) — and logs `capture-lag` every second
+(the median age of the last two seconds of frames, screen timestamp to
+arrival); `main-stall` marks a main thread held up for half a second or more.
+`--capture-watchdog` rebuilds the screen stream when that median age stays
+over 400 ms for two seconds (`capture-rebuild`), which is the candidate fix if
+the lag turns out to live in the capture.
 
 ## Permissions
 
