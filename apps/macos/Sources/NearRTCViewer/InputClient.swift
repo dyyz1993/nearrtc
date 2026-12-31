@@ -28,6 +28,13 @@ final class InputClient {
             case .ready:
                 self.connected = true
                 log("input channel ready")
+            case .waiting:
+                // Nothing listens yet (the host starts after the viewer): a
+                // waiting connection only retries on its own schedule, so
+                // start a fresh one shortly.
+                self.connected = false
+                connection.cancel()
+                self.queue.asyncAfter(deadline: .now() + 1) { self.connect() }
             case let .failed(error):
                 self.connected = false
                 log("input channel failed: \(error); retrying in 2 s")
