@@ -227,7 +227,7 @@ impl Requests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Receiver;
+    use crate::video::Receiver;
 
     fn frame_id(w: &[u8]) -> u32 {
         u32::from_be_bytes(w[4..8].try_into().unwrap())

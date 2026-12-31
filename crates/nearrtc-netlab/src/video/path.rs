@@ -243,7 +243,7 @@ const DELAYED: u32 = 1 << 28;
 const REPLAY: u32 = 1 << 29;
 const QUIET_PULSE: Duration = Duration::from_millis(300);
 
-pub(super) struct Path {
+pub struct Path {
     tail: OnceLock<Mutex<Tail>>,
     history: OnceLock<Mutex<replay::History>>,
     requests: Mutex<replay::Requests>,
@@ -259,6 +259,9 @@ pub(super) struct Path {
     /// kbit/s the receiver last saw a packet train arrive at; 0 until one
     /// qualifies. Zero samples (tiny or sub-millisecond trains) keep the last.
     link: AtomicU32,
+    /// Where the single-byte keyframe request goes: stdout for the worker,
+    /// anything else for an in-process viewer.
+    command: Mutex<Box<dyn Write + Send>>,
     sender: bool,
     index: u8,
 }
@@ -286,9 +289,14 @@ impl Path {
             refreshes: AtomicU64::new(0),
             held: AtomicU32::new(u32::MAX),
             link: AtomicU32::new(0),
+            command: Mutex::new(Box::new(io::stdout())),
             sender,
             index,
         }))
+    }
+
+    pub fn set_output(&self, out: Box<dyn Write + Send>) {
+        *self.command.lock().unwrap() = out;
     }
 
     fn target(&self) -> SocketAddr {
@@ -684,7 +692,7 @@ impl Path {
                     }
                     self.refreshes.fetch_add(1, Ordering::Relaxed);
                     // Single-byte local command to the encoder supervisor.
-                    let mut out = io::stdout().lock();
+                    let mut out = self.command.lock().unwrap();
                     if out.write_all(b"K").and_then(|_| out.flush()).is_err() {
                         return;
                     }
