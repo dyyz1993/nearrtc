@@ -14,7 +14,8 @@ NearRTC 视频是一套**可复现的传输栈 + 实验室 harness**：Rust 写�
 
 | 块 | 在哪 | 做什么 | 语言 |
 |---|---|---|---|
-| 传输 worker `neartc-video` | `crates/nearrtc-netlab/src/bin/neartc-video.rs` + `video/` | UDP 收发、分片、AES-GCM 记录、帧级 hold/replay、FEC、PULSE 反馈与链路速率采样 | Rust（依赖只有 `socket2` + `ring`） |
+| 传输库 + worker `neartc-video` | `crates/nearrtc-netlab/src/video/` + `src/bin/neartc-video.rs` | UDP 收发、分片、AES-GCM 记录、帧级 hold/replay、FEC、PULSE 反馈与链路速率采样；worker 只是把库接到 argv/stdio | Rust（依赖只有 `socket2` + `ring`） |
+| 手机探针观看端 | `crates/nearrtc-probe` + `apps/android` + `apps/ios/NearRTCProbe` | 同一套接收端跑进安卓 / iOS 进程：监督进程的观看端那一半（配对、解密、关键帧门、hold）移植成 Rust，解码上屏后跑同一个点击探针；见 [VIDEO_MOBILE_PROBE_ZH.md](VIDEO_MOBILE_PROBE_ZH.md) | Rust / Java / Swift |
 | 监督进程 | `network-lab/video/resumption.py` | 目录配对（HMAC 挑战）、每 200 ms 轮询目录、地址变了或对端重启就自动换密钥重建 worker | Python 3.12 |
 | 码率控制器 | `network-lab/video/refine.py` | 基线 / 动作 / 快档三档，空闲时补细节；`fast_cap_kbps` 限快档上限 | Python |
 | 编码循环 | `network-lab/video/settle_bench.py`（`PauseTrial`） | PyAV libx264 软编、4K 输入 → 1080p30 输出、运动区像素化 | Python |
