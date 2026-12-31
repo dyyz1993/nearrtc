@@ -20,7 +20,8 @@ final class FrameView: UIView {
     private let pipeline: MTLRenderPipelineState
     private var sampler: MTLSamplerState
     private var cache: CVMetalTextureCache?
-    private let metal: CAMetalLayer
+    // Implicitly unwrapped: the layer exists only once UIKit has made the view.
+    private var metal: CAMetalLayer!
     private let renderQueue = DispatchQueue(label: "neartc.render", qos: .userInteractive)
     private var latest: (CVPixelBuffer, Int, Double)?
     private var busy = false
