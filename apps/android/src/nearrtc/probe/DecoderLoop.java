@@ -4,7 +4,9 @@ import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
+import android.os.Build;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.HandlerThread;
 import android.util.Log;
 import android.view.PixelCopy;
@@ -50,6 +52,7 @@ final class DecoderLoop implements Runnable {
     private int frames;
     private int copies;
     private int stamped;
+    private int strayStamps;
     private int fallbacks;
     private int slowCopies;
     private int spsRewritten;
@@ -67,6 +70,9 @@ final class DecoderLoop implements Runnable {
     void stop() {
         running = false;
         renderThread.quitSafely();
+        if (loop != null) {
+            loop.quit();
+        }
     }
 
     String error() {
@@ -74,7 +80,7 @@ final class DecoderLoop implements Runnable {
     }
 
     String line() {
-        return frames + " shown, " + copies + " copies (" + stamped + " with a render stamp, "
+        return frames + " shown, " + copies + " copies (" + stamped + " with a render stamp" + (strayStamps > 0 ? ", " + strayStamps + " from another clock" : "") + ", "
                 + slowCopies + " slow, " + fallbacks + " copy failures), " + spsRewritten + " sps rewritten"
                 + (config.paceMs > 0 ? ", " + paced + " paced" : "") + ", luma "
                 + (lastLuma < 0 ? "-" : String.format(Locale.ROOT, "%.3f", lastLuma));
@@ -83,7 +89,11 @@ final class DecoderLoop implements Runnable {
     @Override
     public void run() {
         try {
-            decode();
+            if (config.asyncDecode) {
+                decodeAsync();
+            } else {
+                decode();
+            }
         } catch (IOException | RuntimeException failure) {
             // The surface is already gone when the activity closes; the
             // codec's complaint about that is not a failure.
@@ -96,20 +106,12 @@ final class DecoderLoop implements Runnable {
         }
     }
 
+    // Synchronous: this thread takes frames from the transport, hands them to
+    // the decoder and picks up what it finished (drain).
     private void decode() throws IOException {
-        codec = MediaCodec.createDecoderByType("video/avc");
-        if (!config.lowLatency || !configureLowLatency()) {
-            codec.configure(MediaFormat.createVideoFormat("video/avc", config.width, config.height), view.getHolder().getSurface(), null, 0);
-        }
-        codec.setOnFrameRenderedListener(
-                (encoder, presentationTimeUs, nanoTimestamp) -> {
-                    synchronized (rendered) {
-                        rendered.put(presentationTimeUs, nanoTimestamp);
-                    }
-                },
-                renderHandler);
+        open();
+        renderedStamps();
         codec.start();
-        long sequence = 0;
         int sessions = -1;
         try {
             while (running) {
@@ -125,53 +127,176 @@ final class DecoderLoop implements Runnable {
                     drain();
                     continue;
                 }
-                int unit = frame.length - 5;
                 long leftTransport = System.nanoTime();
-                if (sequence == 0) {
-                    // The headers ride in the first keyframe: the SPS says how
-                    // many frames a decoder may buffer, worth seeing in the log.
-                    Log.i(TAG, "first frame " + frame.length + " bytes: " + hex(frame, 5, 96));
-                }
-                if (config.spsVui) {
-                    frame = withVui(frame);
-                    unit = frame.length - 5;
-                }
-                // The stream is AVCC (4-byte length prefixes) because VideoToolbox
-                // takes that; MediaCodec's AVC decoder wants Annex B start codes.
-                // Both are four bytes, so the prefixes turn into start codes in place.
-                for (int at = 5; at + 4 <= 5 + unit; ) {
-                    int length = ((frame[at] & 0xff) << 24) | ((frame[at + 1] & 0xff) << 16) | ((frame[at + 2] & 0xff) << 8) | (frame[at + 3] & 0xff);
-                    if (length <= 0 || at + 4 + length > 5 + unit) {
-                        break;
-                    }
-                    frame[at] = 0;
-                    frame[at + 1] = 0;
-                    frame[at + 2] = 0;
-                    frame[at + 3] = 1;
-                    at += 4 + length;
-                }
                 int input = codec.dequeueInputBuffer(100_000);
                 if (input < 0) {
                     drain();
                     continue;
                 }
-                ByteBuffer buffer = codec.getInputBuffer(input);
-                buffer.clear();
-                buffer.put(frame, 5, unit);
-                boolean keyframe = (frame[4] & 1) != 0;
-                codec.queueInputBuffer(input, 0, unit, sequence, keyframe ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0);
-                synchronized (arrived) {
-                    arrived.put(sequence, leftTransport);
-                }
-                sequence++;
+                feed(input, frame, leftTransport);
                 drain();
             }
         } finally {
-            try {
-                codec.stop();
-            } finally {
-                codec.release();
+            close();
+        }
+    }
+
+    // Asynchronous (Config.asyncDecode): the codec calls back on this thread
+    // for every buffer, so a finished frame is let go the moment the decoder
+    // emits it and inputs are never held back by a wait for output — a decoder
+    // that only emits a frame once the next one is in still gets the next one
+    // at once. A reader thread takes the frames from the transport.
+    private void decodeAsync() throws IOException {
+        Looper.prepare();
+        loop = Looper.myLooper();
+        Handler handler = new Handler();
+        open();
+        codec.setCallback(
+                new MediaCodec.Callback() {
+                    @Override
+                    public void onInputBufferAvailable(MediaCodec codec, int index) {
+                        feedIfAny(index);
+                    }
+
+                    @Override
+                    public void onOutputBufferAvailable(MediaCodec codec, int index, MediaCodec.BufferInfo info) {
+                        show(index, info);
+                    }
+
+                    @Override
+                    public void onOutputFormatChanged(MediaCodec codec, MediaFormat format) {}
+
+                    @Override
+                    public void onError(MediaCodec codec, MediaCodec.CodecException failure) {
+                        error = String.valueOf(failure);
+                        Log.e(TAG, "decoder failed: " + error, failure);
+                        running = false;
+                        loop.quit();
+                    }
+                },
+                handler);
+        renderedStamps();
+        codec.start();
+        Thread reader = new Thread(
+                () -> {
+                    while (running) {
+                        byte[] frame = Transport.poll(250);
+                        if (frame == null) {
+                            continue;
+                        }
+                        pending.offer(new Pending(frame, System.nanoTime()));
+                        int index = freeInput.getAndSet(-1);
+                        if (index >= 0) {
+                            handler.post(() -> feedIfAny(index));
+                        }
+                    }
+                },
+                "neartc.read");
+        reader.setDaemon(true);
+        reader.start();
+        Looper.loop();
+        close();
+    }
+
+    private void open() throws IOException {
+        // A named codec when asked for one: Qualcomm ships a separate
+        // `.low_latency` decoder next to the usual one, and the usual one
+        // holds a frame until the next one is in whatever the switches say.
+        codec = config.codecName.isEmpty() ? MediaCodec.createDecoderByType("video/avc") : MediaCodec.createByCodecName(config.codecName);
+        if (!config.lowLatency || !configureLowLatency()) {
+            configurePlain();
+        }
+    }
+
+    private void renderedStamps() {
+        codec.setOnFrameRenderedListener(
+                (encoder, presentationTimeUs, nanoTimestamp) -> {
+                    synchronized (rendered) {
+                        rendered.put(presentationTimeUs, nanoTimestamp);
+                    }
+                },
+                renderHandler);
+    }
+
+    private void close() {
+        try {
+            codec.stop();
+        } finally {
+            codec.release();
+        }
+    }
+
+    // An input buffer the codec offered: the next frame if one has arrived,
+    // otherwise it is remembered for the reader to fill.
+    private void feedIfAny(int index) {
+        Pending next = pending.poll();
+        if (next == null) {
+            freeInput.set(index);
+            return;
+        }
+        feed(index, next.frame, next.leftTransport);
+    }
+
+    // One access unit into one input buffer; the presentation time carries our
+    // sequence number through.
+    private void feed(int input, byte[] frame, long leftTransport) {
+        int unit = frame.length - 5;
+        if (sequence == 0) {
+            // The headers ride in the first keyframe: the SPS says how
+            // many frames a decoder may buffer, worth seeing in the log.
+            Log.i(TAG, "first frame " + frame.length + " bytes: " + hex(frame, 5, 96));
+        }
+        if (config.spsVui) {
+            frame = withVui(frame);
+            unit = frame.length - 5;
+        }
+        // The stream is AVCC (4-byte length prefixes) because VideoToolbox
+        // takes that; MediaCodec's AVC decoder wants Annex B start codes.
+        // Both are four bytes, so the prefixes turn into start codes in place.
+        for (int at = 5; at + 4 <= 5 + unit; ) {
+            int length = ((frame[at] & 0xff) << 24) | ((frame[at + 1] & 0xff) << 16) | ((frame[at + 2] & 0xff) << 8) | ((frame[at + 3] & 0xff));
+            if (length <= 0 || at + 4 + length > 5 + unit) {
+                break;
             }
+            frame[at] = 0;
+            frame[at + 1] = 0;
+            frame[at + 2] = 0;
+            frame[at + 3] = 1;
+            at += 4 + length;
+        }
+        ByteBuffer buffer = codec.getInputBuffer(input);
+        buffer.clear();
+        buffer.put(frame, 5, unit);
+        boolean keyframe = (frame[4] & 1) != 0;
+        codec.queueInputBuffer(input, 0, unit, sequence, keyframe ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0);
+        synchronized (arrived) {
+            arrived.put(sequence, leftTransport);
+        }
+        sequence++;
+        if (config.nudge) {
+            // An access unit delimiter on its own: no picture, but it starts
+            // the next unit, and a decoder that only emits a frame once the
+            // next one is in need not wait for the next frame (a frame interval)
+            // for it. Its presentation time is negative, so nothing claims it.
+            int extra = codec.dequeueInputBuffer(0);
+            if (extra >= 0) {
+                ByteBuffer delimiter = codec.getInputBuffer(extra);
+                delimiter.clear();
+                delimiter.put(AUD);
+                codec.queueInputBuffer(extra, 0, AUD.length, -sequence, 0);
+            }
+        }
+    }
+
+    private static final byte[] AUD = {0, 0, 0, 1, 9, (byte) 0xf0};
+
+    private static final class Pending {
+        final byte[] frame;
+        final long leftTransport;
+
+        Pending(byte[] frame, long leftTransport) {
+            this.frame = frame;
+            this.leftTransport = leftTransport;
         }
     }
 
@@ -256,6 +381,30 @@ final class DecoderLoop implements Runnable {
         return false;
     }
 
+    // The plain configuration, with the standard low-latency switch when asked
+    // for and the Android has it (11+); a decoder that refuses the switch is
+    // configured without it.
+    private void configurePlain() {
+        MediaFormat format = MediaFormat.createVideoFormat("video/avc", config.width, config.height);
+        boolean key = config.lowLatencyKey && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R;
+        if (key) {
+            format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+        }
+        try {
+            codec.configure(format, view.getHolder().getSurface(), null, 0);
+            if (key) {
+                Log.i(TAG, "decoder asked for KEY_LOW_LATENCY");
+            }
+        } catch (IllegalArgumentException | IllegalStateException refused) {
+            if (!key) {
+                throw refused;
+            }
+            Log.i(TAG, "decoder refused KEY_LOW_LATENCY: " + refused);
+            format = MediaFormat.createVideoFormat("video/avc", config.width, config.height);
+            codec.configure(format, view.getHolder().getSurface(), null, 0);
+        }
+    }
+
     // The frame is on its way to the screen: start a readback of the patch
     // unless one is already in flight (that one will catch up to this frame).
     private void released(long sequence) {
@@ -301,7 +450,18 @@ final class DecoderLoop implements Runnable {
                 rendered.keySet().removeIf(older -> older < sequence);
             }
             if (stamp != null) {
-                stamped++;
+                // A stamp from another clock is no stamp: the Huawei tablet's
+                // codec omits the device's sleep time (10 days off after a
+                // week of standby). The copy lands within a refresh or two of
+                // the frame, so anything further away is that.
+                if (Math.abs(stamp - done) > 1_000_000_000L) {
+                    if (strayStamps++ == 0) {
+                        Log.w(TAG, "render stamp " + (stamp - done) / 1_000_000 + " ms off the copy: another clock, the copy's landing stands in");
+                    }
+                    stamp = null;
+                } else {
+                    stamped++;
+                }
             }
             Long leftTransport;
             Long decodedAt;
@@ -340,45 +500,60 @@ final class DecoderLoop implements Runnable {
     // presentation time carries our sequence number through. The first
     // look waits a little (Config.drainWaitMs) so a frame the decoder
     // finishes just after a queue is not left sitting until the next one.
-    // With Config.paceMs each frame also gets its own refresh: it is let go
-    // for a slot one stream interval after the last one, because two frames
-    // let go within one refresh both reach the compositor and only the
-    // newer one reaches the panel.
     private long nextSlot;
     private int paced;
+    // asynchronous mode: the thread's looper, the frames the reader took from
+    // the transport, and the input buffer waiting for one
+    private Looper loop;
+    private final java.util.concurrent.LinkedBlockingQueue<Pending> pending = new java.util.concurrent.LinkedBlockingQueue<>(8);
+    private final java.util.concurrent.atomic.AtomicInteger freeInput = new java.util.concurrent.atomic.AtomicInteger(-1);
+    private long sequence;
 
     private void drain() {
         long wait = config.drainWaitMs * 1000L;
-        long period = (long) (config.paceMs * 1_000_000L);
-        long lead = (long) (config.paceLeadMs * 1_000_000L);
         for (;;) {
             int output = codec.dequeueOutputBuffer(info, wait);
             wait = 0;
             if (output < 0) {
                 return;
             }
-            long shown = info.presentationTimeUs;
-            synchronized (decoded) {
-                decoded.put(shown, System.nanoTime());
+            show(output, info);
+        }
+    }
+
+    // A finished frame: its stamp, then the screen — at once, or (Config.paceMs)
+    // in its own refresh, a slot one stream interval after the last one,
+    // because two frames let go within one refresh both reach the compositor
+    // and only the newer one reaches the panel.
+    private void show(int output, MediaCodec.BufferInfo info) {
+        long shown = info.presentationTimeUs;
+        if (shown < 0) {
+            // A nudge's own buffer (Config.nudge), should the decoder hand one back.
+            codec.releaseOutputBuffer(output, false);
+            return;
+        }
+        synchronized (decoded) {
+            decoded.put(shown, System.nanoTime());
+        }
+        long period = (long) (config.paceMs * 1_000_000L);
+        long lead = (long) (config.paceLeadMs * 1_000_000L);
+        if (period > 0) {
+            long now = System.nanoTime();
+            // After a stall the line has run far ahead of the frames:
+            // a new line starts here rather than showing old frames late.
+            if (nextSlot - now > 2 * period) {
+                nextSlot = 0;
             }
-            if (period > 0) {
-                long now = System.nanoTime();
-                // After a stall the line has run far ahead of the frames:
-                // a new line starts here rather than showing old frames late.
-                if (nextSlot - now > 2 * period) {
-                    nextSlot = 0;
-                }
-                long slot = Math.max(nextSlot, now + lead);
-                codec.releaseOutputBuffer(output, slot);
-                nextSlot = slot + period;
-                paced++;
-            } else {
-                codec.releaseOutputBuffer(output, true);
-            }
-            frames++;
-            if (probe != null) {
-                released(shown);
-            }
+            long slot = Math.max(nextSlot, now + lead);
+            codec.releaseOutputBuffer(output, slot);
+            nextSlot = slot + period;
+            paced++;
+        } else {
+            codec.releaseOutputBuffer(output, true);
+        }
+        frames++;
+        if (probe != null) {
+            released(shown);
         }
     }
 

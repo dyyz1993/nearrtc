@@ -11,8 +11,8 @@ import java.util.Properties;
 
 // Everything the app needs comes from its private files directory, pushed
 // with `adb shell run-as nearrtc.probe`, never from a command line:
-// `probe.properties` (directory, local, input, width, height, probe,
-// lowlatency, drainwait, spsvui, hud, play, pace, pacelag) and `pair.key` (the 32-byte lab pair key, raw or 64 hex characters).
+// `probe.properties` (directory, local, input, width, height, probe, lowlatency, lowlatencykey, async,
+// drainwait, spsvui, hud, play, pace, pacelag) and `pair.key` (the 32-byte lab pair key, raw or 64 hex characters).
 final class Config {
     final byte[] pairKey;
     final String directory;
@@ -26,9 +26,16 @@ final class Config {
     // Ask the decoder for its low-latency mode (realtime priority, operating
     // rate, Qualcomm's switch); the alternative is a plain configuration.
     final boolean lowLatency;
+    // The standard switch (Android 11+): MediaFormat.KEY_LOW_LATENCY, without
+    // the vendor keys above.
+    final boolean lowLatencyKey;
     // How long the decoder thread looks for a finished frame after handing
     // one in, in milliseconds; 0 takes whatever is there and moves on.
     final int drainWaitMs;
+    // The codec calls back for every buffer instead: a finished frame is let
+    // go the moment the decoder emits it, and inputs are never held back by a
+    // wait for output.
+    final boolean asyncDecode;
     // Rewrite the stream's SPS to carry the bitstream restriction (no
     // reordering, one frame buffered) before it reaches the decoder.
     final boolean spsVui;
@@ -50,6 +57,12 @@ final class Config {
     // a frame let go inside that window reaches the panel one refresh late
     // and the screen recorder not at all.
     final double paceLeadMs;
+    // After every frame an access unit delimiter of its own goes in, so a
+    // decoder that emits a frame only once the next one is in does not hold it
+    // for a frame interval.
+    final boolean nudge;
+    // A decoder by name (MediaCodecList), empty for the default AVC one.
+    final String codecName;
 
     private Config(byte[] pairKey, Properties p) throws IOException {
         this.pairKey = pairKey;
@@ -60,7 +73,11 @@ final class Config {
         height = Integer.parseInt(p.getProperty("height", "720"));
         probe = Double.parseDouble(p.getProperty("probe", "0"));
         lowLatency = Boolean.parseBoolean(p.getProperty("lowlatency", "false"));
+        lowLatencyKey = Boolean.parseBoolean(p.getProperty("lowlatencykey", "false"));
         drainWaitMs = Integer.parseInt(p.getProperty("drainwait", "0"));
+        asyncDecode = Boolean.parseBoolean(p.getProperty("async", "false"));
+        nudge = Boolean.parseBoolean(p.getProperty("nudge", "false"));
+        codecName = p.getProperty("codec", "");
         spsVui = Boolean.parseBoolean(p.getProperty("spsvui", "false"));
         hud = !"false".equals(p.getProperty("hud"));
         play = p.getProperty("play", "");
