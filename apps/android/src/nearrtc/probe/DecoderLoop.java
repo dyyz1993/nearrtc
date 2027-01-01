@@ -107,11 +107,13 @@ final class DecoderLoop implements Runnable {
     }
 
     // Synchronous: this thread takes frames from the transport, hands them to
-    // the decoder and picks up what it finished (drain). A frame already
-    // waiting at the transport goes in before the thread sits down to wait
-    // for output: a decoder that lets go of a frame only once the next one is
-    // in must not be kept waiting for it (with the host's duplicates, two
-    // frames a picture, the wait cost a frame per pair and the queue grew).
+    // the decoder and picks up what it finished (drain). After every frame it
+    // takes whatever the decoder has finished (without waiting) and feeds a
+    // frame already waiting before it sits down to wait for more output: a
+    // decoder that lets go of a frame only once the next one is in must not
+    // be kept waiting for it, and with the host's duplicates (two frames a
+    // picture) the old order — wait for output, then feed — left the inputs
+    // waiting, while feeding without draining left the outputs waiting.
     private byte[] waiting;
     private long waitingAt;
 
@@ -144,6 +146,10 @@ final class DecoderLoop implements Runnable {
                 }
                 feed(input, waiting, waitingAt);
                 waiting = null;
+                // What the decoder has finished goes out now; then a frame
+                // already at the transport goes in before this thread sits
+                // down to wait for more output.
+                drain(0);
                 waiting = Transport.poll(0);
                 waitingAt = System.nanoTime();
                 if (waiting == null) {
@@ -532,7 +538,12 @@ final class DecoderLoop implements Runnable {
     private long sequence;
 
     private void drain() {
-        long wait = config.drainWaitMs * 1000L;
+        drain(config.drainWaitMs * 1000L);
+    }
+
+    // `firstWait`: how long the first look waits (0 takes what is there).
+    private void drain(long firstWait) {
+        long wait = firstWait;
         for (;;) {
             int output = codec.dequeueOutputBuffer(info, wait);
             wait = 0;
