@@ -89,13 +89,14 @@ impl Decoder {
         size: usize,
         body: &[u8],
         next: u32,
+        window: u32,
         frames: &BTreeMap<u32, Frame>,
     ) -> Option<(u32, Vec<u8>)> {
         let part = field ^ (FLAG | fec::FLAG);
         if !(5..=MAX + 4).contains(&size)
             || part >= size.div_ceil(CHUNK)
             || id + 4 < next
-            || id > next + super::replay::WINDOW
+            || id > next + window
         {
             return None;
         }

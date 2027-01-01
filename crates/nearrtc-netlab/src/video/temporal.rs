@@ -75,9 +75,10 @@ impl History {
             self.checks.insert(id, (n, body.to_vec()));
         }
         // A repair may arrive after a full RTT of newer data. Retain the
-        // siblings of a replayed XOR group through the whole reorder window.
+        // siblings of a replayed XOR group through the whole reorder window,
+        // which widens with the round trip.
         let keep = if self.motion {
-            super::replay::WINDOW + WINDOW
+            super::replay::WINDOW_MAX + WINDOW
         } else {
             2 * WINDOW
         };

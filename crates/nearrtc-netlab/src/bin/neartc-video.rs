@@ -85,8 +85,12 @@ fn main() -> io::Result<()> {
         "recv" => {
             let stats = receive(sockets, count, io::stdout().lock(), &mut Stdio)?;
             eprintln!(
-                "received_packets={:?} complete_frames={} missing={} duplicate_or_stale={}",
-                stats.packets, stats.completed, stats.missing, stats.duplicates
+                "received_packets={:?} complete_frames={} missing={} duplicate_or_stale={} srtt_ms={}",
+                stats.packets,
+                stats.completed,
+                stats.missing,
+                stats.duplicates,
+                stats.srtt.as_millis()
             );
             check(stats.completed > 0)
         }

@@ -58,6 +58,9 @@ pub struct Stats {
     /// Replay requests the receiver sent: a hole in one record, holes in
     /// several, a prediction.
     pub requests: [u64; 3],
+    /// The viewer's smoothed round trip in milliseconds, from repair round
+    /// trips; 0 until a repair has answered.
+    pub srtt_ms: u32,
     /// The last receiver's own tally: packets per path, complete, missing,
     /// duplicates, repaired — as a JSON object, or null while it runs.
     pub worker: Option<String>,
@@ -67,8 +70,8 @@ pub struct Stats {
 impl Stats {
     pub fn to_json(&self) -> String {
         let mut out = format!(
-            "{{\"sessions\":{},\"delivered\":{},\"gated\":{},\"concealed\":{},\"failed\":{},\"dropped\":{},\"requests\":[{},{},{}],\"worker\":{},\"notes\":[",
-            self.sessions, self.delivered, self.gated, self.concealed, self.failed, self.dropped, self.requests[0], self.requests[1], self.requests[2], self.worker.as_deref().unwrap_or("null")
+            "{{\"sessions\":{},\"delivered\":{},\"gated\":{},\"concealed\":{},\"failed\":{},\"dropped\":{},\"requests\":[{},{},{}],\"srtt_ms\":{},\"worker\":{},\"notes\":[",
+            self.sessions, self.delivered, self.gated, self.concealed, self.failed, self.dropped, self.requests[0], self.requests[1], self.requests[2], self.srtt_ms, self.worker.as_deref().unwrap_or("null")
         );
         let notes: Vec<String> = self
             .notes
@@ -299,8 +302,8 @@ impl Worker {
                     sink.publish();
                     shared.stats.lock().unwrap().worker = Some(match &stats {
                         Ok(stats) => format!(
-                            "{{\"packets\":{:?},\"completed\":{},\"missing\":{},\"duplicates\":{},\"repaired\":{}}}",
-                            stats.packets, stats.completed, stats.missing, stats.duplicates, stats.repaired
+                            "{{\"packets\":{:?},\"completed\":{},\"missing\":{},\"duplicates\":{},\"repaired\":{},\"srtt_ms\":{}}}",
+                            stats.packets, stats.completed, stats.missing, stats.duplicates, stats.repaired, stats.srtt.as_millis()
                         ),
                         Err(error) => format!("{{\"error\":\"{error}\"}}"),
                     });
@@ -372,6 +375,7 @@ impl RecordSink {
         let requests = self.path.asked();
         let mut tally = self.shared.stats.lock().unwrap();
         tally.requests = requests;
+        tally.srtt_ms = self.path.srtt().as_millis() as u32;
         tally.delivered += now[0] - self.published[0];
         tally.gated += now[1] - self.published[1];
         tally.concealed += now[2] - self.published[2];
@@ -472,7 +476,7 @@ mod tests {
         };
         assert_eq!(
             stats.to_json(),
-            "{\"sessions\":0,\"delivered\":0,\"gated\":0,\"concealed\":0,\"failed\":0,\"dropped\":0,\"requests\":[0,0,0],\"worker\":null,\"notes\":[\"a \\\"b\\\" \\\\\"]}"
+            "{\"sessions\":0,\"delivered\":0,\"gated\":0,\"concealed\":0,\"failed\":0,\"dropped\":0,\"requests\":[0,0,0],\"srtt_ms\":0,\"worker\":null,\"notes\":[\"a \\\"b\\\" \\\\\"]}"
         );
     }
 

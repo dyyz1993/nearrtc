@@ -4,15 +4,34 @@ use super::{balanced_stride, fec, temporal, BALANCED, HEADER};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+/// Records a hole may hold back while it waits: 21 is about 350 ms at 60 fps.
+/// `window` widens it for a longer wait.
 pub(super) const WINDOW: u32 = 21;
+/// The shipped replay budget for a missing record. `Path::waits` raises it on
+/// a long round trip.
 pub(super) const WAIT: Duration = Duration::from_millis(550);
+
+/// The reorder window that covers a hole's whole wait at 60 fps: the shipped
+/// 21 records for the shipped budget, more for a longer one.
+pub(super) fn window(hold: Duration) -> u32 {
+    if hold <= WAIT {
+        return WINDOW;
+    }
+    WINDOW + (hold - WAIT).as_millis() as u32 * 60 / 1000
+}
+/// The longest wait a hole gets, and the window that covers it.
+pub(super) const LONGEST: Duration = Duration::from_millis(1000);
+pub(super) const WINDOW_MAX: u32 = 48;
 /// What one request may put back on the wire: a whole keyframe, once.
 const BUDGET: usize = 192 * 1024;
-/// The largest record kept for replay: a 1080p keyframe at 8 Mbps is 80–200 KB.
-const KEEP: usize = 256 * 1024;
-/// About a second at 60 fps.
-const HISTORY: usize = 64;
-const MAX_AGE: Duration = Duration::from_millis(950);
+/// The largest record kept for replay: a 4K keyframe at 60 Mbps is 1–1.5 MB.
+const KEEP: usize = 2 * 1024 * 1024;
+/// Four seconds at 60 fps, and in bytes two seconds of a 25 Mbps picture:
+/// the history follows the bitrate, not a count of pictures.
+const HISTORY: usize = 256;
+const BYTES: usize = 8 * 1024 * 1024;
+/// Two seconds: the longest hole wait and a round trip behind it.
+const MAX_AGE: Duration = Duration::from_millis(2000);
 /// A picture younger than this is probably still on its way. The viewer's
 /// predictor asks for four records after any 45 ms silence — the encoder
 /// takes that long over a keyframe — and those are records the sender has
@@ -34,6 +53,7 @@ struct Record {
 #[derive(Default)]
 pub(super) struct History {
     frames: VecDeque<Record>,
+    bytes: usize,
     last: Option<Instant>,
 }
 
@@ -42,19 +62,29 @@ impl History {
         // A keyframe is kept like any other picture (its own lost shards are
         // the most expensive hole there is) and retires nothing: the picture
         // just before it is asked for while the keyframe waits behind the hole.
-        // HISTORY and MAX_AGE bound the memory.
+        // MAX_AGE, HISTORY and BYTES bound the memory.
         if body.is_empty() || body.len() > KEEP {
             return;
         }
-        if self.frames.len() == HISTORY {
-            self.frames.pop_front();
-        }
+        self.bytes += body.len();
         self.frames.push_back(Record {
             id,
             at: now,
             body: body.to_vec(),
             compact,
         });
+        while self.frames.len() > HISTORY
+            || self.bytes > BYTES
+            || self
+                .frames
+                .front()
+                .is_some_and(|rec| now.duration_since(rec.at) > MAX_AGE)
+        {
+            let Some(old) = self.frames.pop_front() else {
+                break;
+            };
+            self.bytes -= old.body.len();
+        }
     }
 
     pub fn take(&mut self, first: u32, flags: u8, fragments: Shards, now: Instant) -> Vec<Vec<u8>> {
@@ -103,17 +133,34 @@ impl History {
             // Only the leading, partially received picture has a shard map;
             // past its 128 bits everything is wanted.
             let wanted = |i: usize| offset != 0 || i >= 128 || (fragments & (1 << i)) != 0;
-            let cost = rec
+            let cost = |list: &[(usize, &[u8])]| {
+                list.iter()
+                    .map(|(_, data)| data.len() + HEADER + 41 + 28)
+                    .sum::<usize>()
+            };
+            let mut shards: Vec<(usize, &[u8])> = rec
                 .body
                 .chunks(stride)
                 .enumerate()
                 .filter(|(i, _)| wanted(*i))
-                .map(|(_, data)| data.len() + HEADER + 41 + 28)
-                .sum::<usize>();
-            if bytes + cost > BUDGET {
-                break;
+                .collect();
+            if bytes + cost(&shards) > BUDGET {
+                // A picture behind the hole is all or nothing. The hole's own
+                // shards go out as far as the budget reaches: the next request
+                // names what is still missing.
+                if offset != 0 {
+                    break;
+                }
+                let mut n = 0;
+                while n < shards.len() && bytes + cost(&shards[..=n]) <= BUDGET {
+                    n += 1;
+                }
+                if n == 0 {
+                    break;
+                }
+                shards.truncate(n);
             }
-            bytes += cost;
+            bytes += cost(&shards);
             if protect {
                 if small {
                     group.push(rec.id, &rec.body);
@@ -131,10 +178,7 @@ impl History {
                     checks.push(msg);
                 }
             }
-            for (i, data) in rec.body.chunks(stride).enumerate() {
-                if !wanted(i) {
-                    continue;
-                }
+            for &(i, data) in &shards {
                 let kind = if small {
                     temporal::DATA
                 } else if rec.compact {
@@ -172,6 +216,10 @@ pub(super) struct Requests {
     last: Option<(u32, u8, Instant)>,
     previous: Option<(u32, u8, Instant)>,
     hint: Option<Instant>,
+    /// How long a request for a hole keeps the next one for it back: a round
+    /// trip and the sender's reaction, set by `Path`. Zero is the shipped
+    /// budget, `WAIT`.
+    retry: Duration,
 }
 impl Requests {
     pub fn predict(&mut self, id: u32, silence: Duration, now: Instant) -> Option<(u32, u8)> {
@@ -230,6 +278,11 @@ impl Requests {
     }
 
     pub fn pending(&self, id: u32, now: Instant) -> bool {
+        let retry = if self.retry.is_zero() {
+            WAIT
+        } else {
+            self.retry
+        };
         [self.last, self.previous]
             .into_iter()
             .flatten()
@@ -237,7 +290,7 @@ impl Requests {
                 id >= start
                     && id - start < 5
                     && mask & (1 << (id - start)) != 0
-                    && now.duration_since(t) < WAIT
+                    && now.duration_since(t) < retry
             })
     }
 }
@@ -255,10 +308,11 @@ mod tests {
     fn replay_selects_missing_frames_and_bounds_outstanding_traffic() {
         let now = Instant::now();
         let mut history = History::default();
-        for i in 1..=100 {
+        for i in 1..=HISTORY as u32 + 40 {
             history.store(i, &[7; 500], false, false, now);
         }
         assert_eq!(history.frames.len(), HISTORY);
+        assert_eq!(history.bytes, HISTORY * 500);
         let old = now + IN_FLIGHT + Duration::from_millis(1);
         assert!(history.take(1, 1, Shards::MAX, old).is_empty());
         assert!(history.take(60, 0, Shards::MAX, old).is_empty());
@@ -270,32 +324,65 @@ mod tests {
             replay.iter().map(|p| frame_id(p)).collect::<Vec<_>>(),
             vec![60, 62, 64]
         );
+        // Retired by count, and by age.
         assert!(history
-            .take(65, 1, Shards::MAX, now + Duration::from_millis(100))
+            .take(40, 1, Shards::MAX, now + Duration::from_millis(200))
             .is_empty());
         assert!(history
-            .take(65, 1, Shards::MAX, now + MAX_AGE + Duration::from_millis(1))
+            .take(60, 1, Shards::MAX, now + MAX_AGE + Duration::from_millis(1))
             .is_empty());
         // A keyframe is kept, and does not retire the picture before it.
-        history.store(101, &[0; 100], true, false, now);
+        let last = HISTORY as u32 + 40;
+        history.store(last + 1, &[0; 100], true, false, now);
         assert_eq!(history.frames.len(), HISTORY);
-        let kept = history.take(101, 1, Shards::MAX, now + Duration::from_millis(200));
-        assert_eq!(frame_id(&kept[0]), 101);
-        let before = history.take(100, 1, Shards::MAX, now + Duration::from_millis(400));
-        assert_eq!(frame_id(&before[0]), 100);
-        for i in 102..107 {
+        let kept = history.take(last + 1, 1, Shards::MAX, now + Duration::from_millis(200));
+        assert_eq!(frame_id(&kept[0]), last + 1);
+        let before = history.take(last, 1, Shards::MAX, now + Duration::from_millis(400));
+        assert_eq!(frame_id(&before[0]), last);
+        for i in last + 2..last + 7 {
             history.store(i, &[8; 2500], false, false, now);
         }
         let packets = history.take(
-            102,
+            last + 2,
             HINT | MASK,
             Shards::MAX,
             now + Duration::from_millis(600),
         );
-        assert_eq!(frame_id(packets.last().unwrap()), 106);
+        assert_eq!(frame_id(packets.last().unwrap()), last + 6);
         assert!(packets.iter().map(|p| p.len() + 69).sum::<usize>() <= BUDGET);
-        history.store(107, &[2; KEEP + 1], false, false, now);
+        history.store(last + 7, &[2; KEEP + 1], false, false, now);
         assert_eq!(history.frames.len(), HISTORY);
+    }
+
+    #[test]
+    fn the_history_follows_the_bitrate_and_a_big_picture_goes_out_in_budget_sized_parts() {
+        let now = Instant::now();
+        let mut h = History::default();
+        // A 4K keyframe: kept whole, and one request carries the budget's
+        // worth of its shards — the next request names what is still missing.
+        let key = vec![5u8; 1024 * 1024];
+        h.store(1, &key, true, false, now);
+        assert_eq!(h.bytes, key.len());
+        let first = h.take(1, 1, Shards::MAX, now + Duration::from_millis(40));
+        let sent: usize = first.iter().map(|p| p.len() + 69).sum();
+        assert!(!first.is_empty());
+        assert!(sent <= BUDGET && BUDGET - sent < CHUNK + 69);
+        // Bytes bound it: 8 MB of 1 MB pictures leaves eight.
+        for i in 2..=12 {
+            h.store(i, &key, false, false, now + Duration::from_millis(i as u64));
+        }
+        assert_eq!(h.frames.len(), BYTES / key.len());
+        assert_eq!(h.frames.front().unwrap().id, 5);
+        // Time bounds it too: two seconds retire everything before them.
+        h.store(
+            13,
+            &[1; 10],
+            false,
+            false,
+            now + MAX_AGE + Duration::from_secs(2),
+        );
+        assert_eq!(h.frames.len(), 1);
+        assert_eq!(h.bytes, 10);
     }
 
     #[test]
@@ -466,5 +553,16 @@ mod tests {
         assert!(!req.pending(14, now));
         assert!(req.start(14, 1, now + Duration::from_millis(301)));
         assert!(!req.pending(14, now + WAIT + WAIT));
+    }
+
+    #[test]
+    fn a_hole_stays_pending_for_a_round_trip_when_the_path_says_so() {
+        let now = Instant::now();
+        let mut req = Requests::default();
+        req.retry = Duration::from_millis(310);
+        assert!(req.start(10, 1, now));
+        assert!(req.pending(10, now + Duration::from_millis(300)));
+        assert!(!req.pending(10, now + Duration::from_millis(320)));
+        assert!(req.start(10, 1, now + Duration::from_millis(320)));
     }
 }

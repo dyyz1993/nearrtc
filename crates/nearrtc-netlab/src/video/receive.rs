@@ -3,7 +3,7 @@ use super::{
     balanced_stride, diagonal, fec, lab, replay, temporal, Frame, Path, BALANCED, CHUNK, HEADER,
     MAX_FRAME, MEDIA_IDLE, WINDOW,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, Write};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
@@ -17,6 +17,13 @@ pub struct Receiver {
     /// How long a hole at `next` is kept for the replay before the records
     /// after it go on; `None` is the shipped budget, [`replay::WAIT`].
     pub(super) hold: Option<Duration>,
+    /// Records a hole may hold back: `None` is the shipped [`replay::WINDOW`].
+    pub(super) window: Option<u32>,
+    /// The record whose missing shard this packet filled: a repair answering
+    /// a request is a round trip.
+    arrived: Option<u32>,
+    /// Outstanding requests with the time each went out, oldest first.
+    probes: VecDeque<(u32, Instant)>,
     pub(super) temporal: temporal::History,
     pub(super) frames: BTreeMap<u32, Frame>,
     pub(super) next: u32,
@@ -47,10 +54,15 @@ impl Receiver {
             return Ok(());
         }
         if index & diagonal::FLAG != 0 {
-            if let Some((lost, data)) =
-                self.diagonal
-                    .observe(id, index, size, &wire[HEADER..], self.next, &self.frames)
-            {
+            if let Some((lost, data)) = self.diagonal.observe(
+                id,
+                index,
+                size,
+                &wire[HEADER..],
+                self.next,
+                self.window.unwrap_or(replay::WINDOW),
+                &self.frames,
+            ) {
                 self.frames.insert(
                     lost,
                     Frame {
@@ -116,7 +128,7 @@ impl Receiver {
                 .gap
                 .is_some_and(|(n, t)| n == self.next && t.elapsed() >= wait)
         {
-            replay::WINDOW
+            self.window.unwrap_or(replay::WINDOW)
         } else {
             WINDOW
         };
@@ -147,6 +159,7 @@ impl Receiver {
                 return Ok(());
             }
             frame.seen[index] = true;
+            self.arrived = Some(id);
             frame.data[start..end].copy_from_slice(&wire[HEADER..]);
             frame.remaining -= end - start;
         }
@@ -191,6 +204,27 @@ impl Receiver {
             }
         }
         Some((start, mask, fragments.unwrap_or(replay::Shards::MAX)))
+    }
+
+    // A request went out for `id`: its answer times the round trip. A new
+    // request for the same hole restarts the clock; old holes retire.
+    fn asked(&mut self, id: u32, now: Instant) {
+        self.probes
+            .retain(|(_, at)| now.duration_since(*at) < Duration::from_secs(2));
+        if let Some(probe) = self.probes.iter_mut().find(|(n, _)| *n == id) {
+            probe.1 = now;
+            return;
+        }
+        if self.probes.len() == 16 {
+            self.probes.pop_front();
+        }
+        self.probes.push_back((id, now));
+    }
+
+    // The request that the shard of `id` answers, when one is outstanding.
+    fn answered(&mut self, id: u32) -> Option<Instant> {
+        let i = self.probes.iter().position(|(n, _)| *n == id)?;
+        self.probes.remove(i).map(|(_, at)| at)
     }
 
     // Experiment (`parallel`): the first hole beyond the five-record mask whose
@@ -246,7 +280,8 @@ impl Receiver {
 }
 
 /// What one receiver run saw. `missing` counts the records the sender
-/// numbered up to `count` that never completed in order.
+/// numbered up to `count` that never completed in order; `srtt` is the
+/// widest smoothed round trip over the paths, zero if no repair answered.
 #[derive(Default)]
 pub struct Stats {
     pub packets: Vec<u64>,
@@ -254,6 +289,7 @@ pub struct Stats {
     pub missing: u32,
     pub duplicates: u64,
     pub repaired: usize,
+    pub srtt: Duration,
 }
 
 /// What the receiver reports while it runs. The desktop worker prints; an
@@ -309,22 +345,39 @@ pub fn receive<W: Write>(
         let skipped = state.next - state.completed;
         state.motion = sockets[index].motion_replay();
         state.delayed = sockets[index].delayed();
-        state.hold = sockets[index].conceal().then_some(CONCEAL_WAIT);
+        let (hold, conceal) = sockets[index].waits();
+        let concealing = sockets[index].conceal();
+        state.hold = Some(if concealing { conceal } else { hold });
+        state.window = Some(replay::window(hold));
+        state.arrived = None;
         state.ingest(&wire, count, &mut output)?;
         sockets[index].delivered(state.next);
-        if let Some((start, mask, fragments)) = state.missing(Instant::now()) {
-            sockets[index].request_replay(start, mask, fragments);
+        // A shard that fills a requested hole has made the round trip.
+        if let Some(id) = state.arrived {
+            if let Some(at) = state.answered(id) {
+                sockets[index].sample_rtt(at.elapsed());
+            }
+        }
+        let now = Instant::now();
+        if let Some((start, mask, fragments)) = state.missing(now) {
+            if sockets[index].request_replay(start, mask, fragments) {
+                state.asked(start, now);
+            }
             if lab().parallel {
                 if let Some((hole, flags)) = state.second_hole(start) {
-                    sockets[index].request_replay_now(hole, flags);
+                    if sockets[index].request_replay_now(hole, flags) {
+                        state.asked(hole, now);
+                    }
                 }
             }
         }
         // A lost fragment need not silence the socket. Signal a broken
         // reference chain even while later delta frames keep arriving.
-        if state.next - state.completed > skipped && Instant::now() >= next_refresh {
+        if state.next - state.completed > skipped && now >= next_refresh {
             sockets[index].refresh();
-            next_refresh = Instant::now() + Duration::from_millis(250);
+            next_refresh = now
+                + (sockets[index].srtt() + Duration::from_millis(150))
+                    .max(Duration::from_millis(250));
         }
         if state.repaired > before {
             events.note(&format!("repaired={}", state.repaired - before));
@@ -337,6 +390,7 @@ pub fn receive<W: Write>(
         missing: count - state.completed,
         duplicates: state.duplicates,
         repaired: state.repaired,
+        srtt: sockets.iter().map(|s| s.srtt()).max().unwrap_or_default(),
     })
 }
 
@@ -553,6 +607,45 @@ mod tests {
             r.missing(Instant::now()),
             Some((1, 0b1001, replay::Shards::MAX))
         );
+    }
+
+    #[test]
+    fn a_shard_that_answers_a_request_times_the_round_trip() {
+        let mut r = Receiver::default();
+        let t = Instant::now();
+        r.asked(7, t);
+        // A re-ask restarts the clock; another record's shard is no answer.
+        r.asked(7, t + Duration::from_millis(10));
+        assert_eq!(r.answered(8), None);
+        assert_eq!(r.answered(7), Some(t + Duration::from_millis(10)));
+        assert_eq!(r.answered(7), None);
+    }
+
+    #[test]
+    fn a_wider_window_holds_more_records_behind_a_hole() {
+        // A hole at record 1, one shard in, then single-shard records. When
+        // the hole goes, everything held behind it goes with it.
+        let stuck = |window: Option<u32>, ids: std::ops::Range<u32>| {
+            let mut r = Receiver {
+                motion: true,
+                window,
+                ..Receiver::default()
+            };
+            let mut out = Vec::new();
+            r.ingest(&packet(0, 1, 0), 200, &mut out).unwrap();
+            r.ingest(&packet(1, CHUNK + 1, 0), 200, &mut out).unwrap();
+            for id in ids {
+                r.ingest(&packet(id, 1, 0), 200, &mut out).unwrap();
+                r.missing(Instant::now());
+            }
+            r.completed
+        };
+        // The shipped window of 21 holds through record 21.
+        assert_eq!(stuck(None, 2..22), 1);
+        assert_eq!(stuck(None, 2..23), 22);
+        // One widened for a long round trip holds through record 36.
+        assert_eq!(stuck(Some(36), 2..37), 1);
+        assert_eq!(stuck(Some(36), 2..38), 37);
     }
 
     #[test]
