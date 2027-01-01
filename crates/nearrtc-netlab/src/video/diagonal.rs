@@ -206,7 +206,10 @@ mod tests {
             }
         }
         assert!(out.is_empty());
-        assert_eq!(rx.missing(Instant::now()), Some((1, 17, u16::MAX)));
+        assert_eq!(
+            rx.missing(Instant::now()),
+            Some((1, 17, super::replay::Shards::MAX))
+        );
     }
 
     #[test]

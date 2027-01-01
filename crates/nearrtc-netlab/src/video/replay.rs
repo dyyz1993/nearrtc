@@ -6,11 +6,18 @@ use std::time::{Duration, Instant};
 
 pub(super) const WINDOW: u32 = 21;
 pub(super) const WAIT: Duration = Duration::from_millis(550);
-const LIMIT: usize = 7 * 1024;
-const HISTORY: usize = 32;
+/// What one request may put back on the wire.
+const BUDGET: usize = 64 * 1024;
+/// The largest record kept for replay: a 1080p keyframe at 8 Mbps is 80–200 KB.
+const KEEP: usize = 256 * 1024;
+/// About a second at 60 fps.
+const HISTORY: usize = 64;
 const MAX_AGE: Duration = Duration::from_millis(950);
 pub(super) const MASK: u8 = 0x1f;
 pub(super) const HINT: u8 = 0x80;
+/// The first hole's missing shards, one bit each; a shard past the map is
+/// asked for by implication. All ones names no hole in particular.
+pub(super) type Shards = u128;
 
 struct Record {
     id: u32,
@@ -27,9 +34,14 @@ pub(super) struct History {
 
 impl History {
     pub fn store(&mut self, id: u32, body: &[u8], independent: bool, compact: bool, now: Instant) {
-        // Do not replay across a pause or an independently decodable reset.
-        if independent || body.is_empty() || body.len() > LIMIT {
+        // Nothing before a keyframe is asked for once it is out: the viewer
+        // that has it moved on and the one that lost it asks for the keyframe.
+        // The keyframe itself is kept — its own lost shards are the most
+        // expensive hole there is.
+        if independent {
             self.frames.clear();
+        }
+        if body.is_empty() || body.len() > KEEP {
             return;
         }
         if self.frames.len() == HISTORY {
@@ -43,7 +55,7 @@ impl History {
         });
     }
 
-    pub fn take(&mut self, first: u32, flags: u8, fragments: u16, now: Instant) -> Vec<Vec<u8>> {
+    pub fn take(&mut self, first: u32, flags: u8, fragments: Shards, now: Instant) -> Vec<Vec<u8>> {
         let mask = flags & MASK;
         if mask & 1 == 0
             || flags & !(MASK | HINT) != 0
@@ -64,7 +76,7 @@ impl History {
         // Predictions request a contiguous prefix of at most four full
         // records. Gap-specific requests keep their exact shard selection.
         let protect = flags & HINT != 0
-            && fragments == u16::MAX
+            && fragments == Shards::MAX
             && (mask + 1).is_power_of_two()
             && (3..=15).contains(&mask);
         let mut bytes = 0;
@@ -83,8 +95,9 @@ impl History {
             } else {
                 balanced_stride(rec.body.len())
             };
-            // Only the leading, partially received picture has a shard map.
-            let wanted = |i: usize| offset != 0 || (fragments & (1 << i)) != 0;
+            // Only the leading, partially received picture has a shard map;
+            // past its 128 bits everything is wanted.
+            let wanted = |i: usize| offset != 0 || i >= 128 || (fragments & (1 << i)) != 0;
             let cost = rec
                 .body
                 .chunks(stride)
@@ -92,7 +105,7 @@ impl History {
                 .filter(|(i, _)| wanted(*i))
                 .map(|(_, data)| data.len() + HEADER + 41 + 28)
                 .sum::<usize>();
-            if bytes + cost > LIMIT {
+            if bytes + cost > BUDGET {
                 break;
             }
             bytes += cost;
@@ -137,7 +150,7 @@ impl History {
         checks.extend(group.flush(true));
         for check in checks {
             let cost = check.len() + 41 + 28;
-            if bytes + cost <= LIMIT {
+            if bytes + cost <= BUDGET {
                 bytes += cost;
                 packets.push(check);
             }
@@ -228,6 +241,7 @@ impl Requests {
 mod tests {
     use super::*;
     use crate::video::Receiver;
+    use crate::video::{BALANCED, CHUNK, HEADER};
 
     fn frame_id(w: &[u8]) -> u32 {
         u32::from_be_bytes(w[4..8].try_into().unwrap())
@@ -236,32 +250,73 @@ mod tests {
     fn replay_selects_missing_frames_and_bounds_outstanding_traffic() {
         let now = Instant::now();
         let mut history = History::default();
-        for i in 1..=40 {
+        for i in 1..=100 {
             history.store(i, &[7; 500], false, false, now);
         }
         assert_eq!(history.frames.len(), HISTORY);
-        assert!(history.take(1, 1, u16::MAX, now).is_empty());
-        assert!(history.take(20, 0, u16::MAX, now).is_empty());
-        assert!(history.take(20, 0x41, u16::MAX, now).is_empty());
-        let replay = history.take(20, 0b10101, u16::MAX, now);
+        assert!(history.take(1, 1, Shards::MAX, now).is_empty());
+        assert!(history.take(60, 0, Shards::MAX, now).is_empty());
+        assert!(history.take(60, 0x41, Shards::MAX, now).is_empty());
+        let replay = history.take(60, 0b10101, Shards::MAX, now);
         assert_eq!(
             replay.iter().map(|p| frame_id(p)).collect::<Vec<_>>(),
-            vec![20, 22, 24]
+            vec![60, 62, 64]
         );
-        assert!(history.take(25, 1, u16::MAX, now).is_empty());
+        assert!(history.take(65, 1, Shards::MAX, now).is_empty());
         assert!(history
-            .take(25, 1, u16::MAX, now + MAX_AGE + Duration::from_millis(1))
+            .take(65, 1, Shards::MAX, now + MAX_AGE + Duration::from_millis(1))
             .is_empty());
-        history.store(41, &[0; 100], true, false, now);
-        assert!(history.frames.is_empty());
-        for i in 42..47 {
+        // A keyframe retires what came before it and is kept itself.
+        history.store(101, &[0; 100], true, false, now);
+        assert_eq!(history.frames.len(), 1);
+        let kept = history.take(101, 1, Shards::MAX, now + Duration::from_millis(200));
+        assert_eq!(frame_id(&kept[0]), 101);
+        for i in 102..107 {
             history.store(i, &[8; 2500], false, false, now);
         }
-        let packets = history.take(42, HINT | MASK, u16::MAX, now + Duration::from_millis(160));
-        assert_eq!(frame_id(packets.last().unwrap()), 43);
-        assert!(packets.iter().map(|p| p.len() + 69).sum::<usize>() <= LIMIT);
-        history.store(47, &[2; LIMIT + 1], false, false, now);
-        assert!(history.frames.is_empty());
+        let packets = history.take(
+            102,
+            HINT | MASK,
+            Shards::MAX,
+            now + Duration::from_millis(400),
+        );
+        assert_eq!(frame_id(packets.last().unwrap()), 106);
+        assert!(packets.iter().map(|p| p.len() + 69).sum::<usize>() <= BUDGET);
+        history.store(107, &[2; KEEP + 1], false, false, now);
+        assert_eq!(history.frames.len(), 6);
+    }
+
+    #[test]
+    fn a_keyframes_lost_shards_are_replayed_and_a_full_size_delta_is_kept() {
+        let now = Instant::now();
+        let mut h = History::default();
+        // A 1080p keyframe at 8 Mbps: 100 shards of CHUNK, three lost.
+        let key = vec![9u8; super::super::CHUNK * 100];
+        h.store(500, &key, true, false, now);
+        assert_eq!(h.frames.len(), 1);
+        let lost = (1 << 40) | (1 << 41) | (1 << 77);
+        let packets = h.take(500, 1, lost, now);
+        assert_eq!(packets.len(), 3);
+        assert_eq!(frame_id(&packets[0]), 500);
+        // The wire header's third field is the shard's index (BALANCED is a flag).
+        let index =
+            |p: &[u8]| u32::from_be_bytes(p[8..12].try_into().unwrap()) & !(BALANCED as u32);
+        assert_eq!(
+            packets.iter().map(|p| index(p)).collect::<Vec<_>>(),
+            vec![40, 41, 77]
+        );
+        assert_eq!(
+            packets.iter().map(|p| p.len()).sum::<usize>(),
+            3 * (HEADER + CHUNK)
+        );
+        // A shard past the map's 128 bits is asked for by implication.
+        let wide = vec![9u8; CHUNK * 140];
+        h.store(501, &wide, true, false, now);
+        let tail = h.take(501, 1, 1 << 5, now + Duration::from_millis(140));
+        assert_eq!(tail.len(), 13);
+        // What an 8 Mbps 60 fps picture is: 17 KB, kept like any other.
+        h.store(502, &[8; 17 * 1024], false, false, now);
+        assert_eq!(h.frames.len(), 2);
     }
 
     #[test]
@@ -278,7 +333,7 @@ mod tests {
         let payload = vec![73; 1600];
         history.store(8, &payload, false, false, now);
         history.store(9, &[3; 54], false, false, now);
-        let all = history.take(8, 3, u16::MAX, now);
+        let all = history.take(8, 3, Shards::MAX, now);
         for (idx, p) in all.iter().enumerate() {
             if idx != 2 {
                 r.ingest(p, 100, &mut output).unwrap();
@@ -310,14 +365,14 @@ mod tests {
             r.ingest(&group.push(id, &[id as u8; 10]), 100, &mut out)
                 .unwrap();
             group.flush(false);
-            assert_eq!(r.missing(t), Some((3, 0xf, u16::MAX)));
+            assert_eq!(r.missing(t), Some((3, 0xf, Shards::MAX)));
         }
         assert!(out.is_empty());
         let mut history = History::default();
         for i in 3..7 {
             history.store(i, &[i as u8; 10], false, false, t);
         }
-        for p in history.take(3, HINT | 15, u16::MAX, t + Duration::from_millis(240)) {
+        for p in history.take(3, HINT | 15, Shards::MAX, t + Duration::from_millis(240)) {
             r.ingest(&p, 100, &mut out).unwrap();
         }
         assert_eq!((r.next, r.completed), (17, 17));
@@ -341,8 +396,8 @@ mod tests {
             expected.extend_from_slice(&(len as u32).to_be_bytes());
             expected.extend_from_slice(&body);
         }
-        let packets = h.take(1, HINT | 15, u16::MAX, now);
-        assert!(packets.iter().map(|v| v.len() + 69).sum::<usize>() <= LIMIT);
+        let packets = h.take(1, HINT | 15, Shards::MAX, now);
+        assert!(packets.iter().map(|v| v.len() + 69).sum::<usize>() <= BUDGET);
         for lost in 0..packets.len() {
             let mut r = Receiver {
                 motion: true,
@@ -389,7 +444,7 @@ mod tests {
         let now = Instant::now();
         let mut h = History::default();
         h.store(10, &[3; 100], false, false, now);
-        let p = h.take(10, HINT | 15, u16::MAX, now);
+        let p = h.take(10, HINT | 15, Shards::MAX, now);
         assert_eq!(frame_id(&p[0]), 10);
         let mut req = Requests::default();
         assert!(!req.start(0, 1, now));

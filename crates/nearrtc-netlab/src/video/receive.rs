@@ -156,7 +156,7 @@ impl Receiver {
         self.flush_until(self.next, output)
     }
 
-    pub(super) fn missing(&mut self, now: Instant) -> Option<(u32, u8, u16)> {
+    pub(super) fn missing(&mut self, now: Instant) -> Option<(u32, u8, replay::Shards)> {
         let start = self.next;
         let last = self.frames.last_key_value().map(|(&n, _)| n)?;
         if !self.motion || last <= start {
@@ -167,9 +167,10 @@ impl Receiver {
         }
         // Missing data within a fragmented picture can be named as soon as
         // the next record arrives. Whole pictures may still have XOR in flight.
+        // A bit set is a shard not seen; 128 covers most of a keyframe's shards.
         let fragments = self.frames.get(&start).map(|f| {
-            f.seen.iter().take(16).enumerate().fold(
-                0u16,
+            f.seen.iter().take(128).enumerate().fold(
+                0,
                 |mask, (i, &seen)| if seen { mask } else { mask | (1 << i) },
             )
         });
@@ -189,7 +190,7 @@ impl Receiver {
                 mask |= 1 << i;
             }
         }
-        Some((start, mask, fragments.unwrap_or(u16::MAX)))
+        Some((start, mask, fragments.unwrap_or(replay::Shards::MAX)))
     }
 
     // Experiment (`parallel`): the first hole beyond the five-record mask whose

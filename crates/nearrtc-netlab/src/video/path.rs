@@ -366,7 +366,7 @@ impl Path {
         }
     }
 
-    pub fn request_replay(&self, first: u32, flags: u8, fragments: u16) {
+    pub fn request_replay(&self, first: u32, flags: u8, fragments: replay::Shards) {
         if !self
             .requests
             .lock()
@@ -389,11 +389,12 @@ impl Path {
         {
             return;
         }
-        self.write_request(first, flags, u16::MAX);
+        self.write_request(first, flags, replay::Shards::MAX);
     }
 
-    fn write_request(&self, first: u32, flags: u8, fragments: u16) {
-        let mut data = [0u8; 7];
+    // `first ‖ flags ‖ 128 shard bits`: 21 bytes.
+    fn write_request(&self, first: u32, flags: u8, fragments: replay::Shards) {
+        let mut data = [0u8; 21];
         data[..4].copy_from_slice(&first.to_be_bytes());
         data[4] = flags;
         data[5..].copy_from_slice(&fragments.to_be_bytes());
@@ -472,7 +473,7 @@ impl Path {
                 self.sender
                     && (payload.len() == 16 || (self.tail.get().is_some() && payload.len() == 20))
             }
-            NACK => self.sender && self.history.get().is_some() && payload.len() == 7,
+            NACK => self.sender && self.history.get().is_some() && payload.len() == 21,
             WAKE => !self.sender && payload.len() == 16,
             VERIFY | PROOF => payload.len() == 16,
             _ => false,
@@ -529,7 +530,7 @@ impl Path {
                     // Allow a second timeout to extend a shifted prediction.
                     hinted = request.is_some() || gap >= GAP;
                     if let Some((start, flags)) = request {
-                        self.write_request(start, flags, u16::MAX);
+                        self.write_request(start, flags, replay::Shards::MAX);
                     }
                 }
             }
@@ -627,7 +628,7 @@ impl Path {
                     let records = history.lock().unwrap().take(
                         first,
                         data[4],
-                        u16::from_be_bytes([data[5], data[6]]),
+                        replay::Shards::from_be_bytes(data[5..21].try_into().unwrap()),
                         now,
                     );
                     if !records.is_empty() {
@@ -841,7 +842,8 @@ mod tests {
         let rx = Path::new(bind()?, peer, &[3; 32], 0, false)?;
         let mut wire = [0; MAX];
         let mut window = Window::default();
-        let request = [0, 0, 0, 2, 1, 0, 4];
+        let mut request = [0u8; 21];
+        request[4] = 1;
         rx.write(NACK, &request, peer)?;
         let len = tx.socket.recv_from(&mut wire)?.0;
         assert!(tx.open(&wire[..len], &mut window).is_none());
@@ -854,7 +856,7 @@ mod tests {
             Some((NACK, 1, &request[..]))
         );
         assert!(tx.open(&wire[..len], &mut window).is_none());
-        rx.write(NACK, &request[..6], peer)?;
+        rx.write(NACK, &request[..20], peer)?;
         let len = tx.socket.recv_from(&mut wire)?.0;
         assert!(tx.open(&wire[..len], &mut window).is_none());
         rx.set_hold(AUTO | QUICK | REPLAY);
