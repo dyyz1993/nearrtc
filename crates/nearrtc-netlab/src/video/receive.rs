@@ -21,9 +21,9 @@ pub struct Receiver {
     pub(super) window: Option<u32>,
     /// The record whose missing shard this packet filled: a repair answering
     /// a request is a round trip.
-    arrived: Option<u32>,
+    pub(super) arrived: Option<u32>,
     /// Outstanding requests with the time each went out, oldest first.
-    probes: VecDeque<(u32, Instant)>,
+    pub(super) probes: VecDeque<(u32, Instant)>,
     pub(super) temporal: temporal::History,
     pub(super) frames: BTreeMap<u32, Frame>,
     pub(super) next: u32,
