@@ -554,7 +554,8 @@ mod tests {
             assert_eq!(r.completed, 1);
             r
         };
-        let aged = |r: &mut Receiver| r.gap = r.gap.map(|(n, _)| (n, Instant::now() - CONCEAL_WAIT));
+        let aged =
+            |r: &mut Receiver| r.gap = r.gap.map(|(n, _)| (n, Instant::now() - CONCEAL_WAIT));
         // Under conceal the hole is skipped once the short wait is over, and
         // the records held behind it go on together.
         let mut conceal = stuck();
@@ -568,7 +569,9 @@ mod tests {
         // Without the switch the same aged hole is still within the replay budget.
         let mut strict = stuck();
         aged(&mut strict);
-        strict.ingest(&packet(8, 1, 0), 60, &mut Vec::new()).unwrap();
+        strict
+            .ingest(&packet(8, 1, 0), 60, &mut Vec::new())
+            .unwrap();
         assert_eq!(strict.completed, 1);
     }
 
