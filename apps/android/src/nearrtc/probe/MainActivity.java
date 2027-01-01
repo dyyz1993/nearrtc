@@ -82,6 +82,9 @@ public final class MainActivity extends Activity implements android.view.Surface
         }
         surface.videoWidth = config.width;
         surface.videoHeight = config.height;
+        if (!config.hud) {
+            hud.setVisibility(View.GONE);
+        }
         // Pairing runs from here on; frames arrive once the host registers.
         if (Transport.start(config.pairKey, config.directory, config.local)) {
             transportStarted = true;
@@ -144,6 +147,9 @@ public final class MainActivity extends Activity implements android.view.Surface
     }
 
     private void draw() {
+        if (!config.hud) {
+            return;
+        }
         StringBuilder text = new StringBuilder();
         text.append(transportStarted ? Transport.status() : "transport not started");
         if (decoder != null) {

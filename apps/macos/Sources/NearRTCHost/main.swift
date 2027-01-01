@@ -8,7 +8,7 @@ import NearRTCWires
 //   NearRTCHost --lab <network-lab/video> --key-file ~/.nearrtc-pair.key \
 //                --directory <ip:port> --local <ip:port> [--input-port 45790]
 //                [--kbps 8000] [--fps 30] [--width 1920] [--animate] [--exclude-app NearRTCViewer]
-//                [--source synthetic --height 1080] [--log-file <path>] [--probe-window never]
+//                [--source synthetic --height 1080 | --source video --video <file>] [--log-file <path>] [--probe-window never]
 //                [--shape 'delay=0,loss=1,rate=1000,queue=230'] [--arm quick|replay|latest]   (two-host runs)
 //                [--min-idr-ms 500]   forced IDRs no closer than this (the receiver asks often under loss)
 //                [--rate-limit-pct 150]   DataRateLimits: at most this share of the target bitrate per second (0 = off)
@@ -19,6 +19,9 @@ import NearRTCWires
 //
 // `--source synthetic` needs no permissions: drawn frames go through the same
 // encoder and transport, and viewer clicks flip the probe block in the frames.
+// `--source video --video <file>` needs none either: the file's frames, decoded
+// on a timer at --fps, go through the same encoder and transport — a recorded
+// workload (the remote-desktop benchmark loop) without a screen capture.
 
 let options = Options(Array(CommandLine.arguments.dropFirst()))
 if let path = options.string("log-file") { LogSink.open(path) }
@@ -45,8 +48,12 @@ do {
 } catch {
     fail("\(error)")
 }
+if options.string("source") == "video" && options.string("video") == nil {
+    fail("--source video needs --video <file>")
+}
 
 let synthetic = options.string("source") == "synthetic"
+let video: URL? = options.string("source") == "video" ? URL(fileURLWithPath: options.string("video") ?? "") : nil
 
 /// Main thread only; `@unchecked Sendable` keeps the timer and task closures quiet.
 final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
@@ -67,8 +74,8 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     private var stall: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        log("host pid \(ProcessInfo.processInfo.processIdentifier) source \(synthetic ? "synthetic" : "screen") \(CommandLine.arguments.dropFirst().joined(separator: " "))")
-        if !synthetic, options.string("probe-window") != "never" {
+        log("host pid \(ProcessInfo.processInfo.processIdentifier) source \(synthetic ? "synthetic" : video == nil ? "screen" : "video") \(CommandLine.arguments.dropFirst().joined(separator: " "))")
+        if !synthetic, video == nil, options.string("probe-window") != "never" {
             probe = makeProbeWindow(animate: options.flags.contains("animate"))
         }
         let probeView = probe?.contentView as? ProbeView
@@ -137,6 +144,10 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             if synthetic {
                 try encoder.startSynthetic(width: width, height: options.int("height", width * 9 / 16), fps: fps, kbps: start)
                 input.screenSize = { (width, options.int("height", width * 9 / 16)) }
+            } else if let video {
+                try encoder.startVideo(url: video, fps: fps, kbps: start)
+                let size = encoder.video?.naturalSize ?? (width, width * 9 / 16)
+                input.screenSize = { size }
             } else {
                 Task { [weak self] in
                     guard let self else { return }
@@ -162,7 +173,7 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         stats = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
             log(String(format: "host-stats frames=%d keys=%d idr_req=%d kbps=%.0f target=%d key_kb=%d max_au_kb=%d sent=%d drawn=%d silent=%d skipped=%d encdropped=%d injected=%d enc_ms=%.0f rebuilds=%d encoder=%@",
-                       self.frames, self.keys, self.keyframeRequests, Double(self.bytes) * 8 / 1000 / 2, self.encoder.targetKbps, self.encoder.keyBytes / 1024, self.encoder.maxUnit / 1024, self.supervisor?.sentFrames ?? 0, self.encoder.synthetic?.drawn ?? 0, self.encoder.silent, self.encoder.skipped, self.encoder.encoderDrops,
+                       self.frames, self.keys, self.keyframeRequests, Double(self.bytes) * 8 / 1000 / 2, self.encoder.targetKbps, self.encoder.keyBytes / 1024, self.encoder.maxUnit / 1024, self.supervisor?.sentFrames ?? 0, self.encoder.synthetic?.drawn ?? self.encoder.video?.drawn ?? 0, self.encoder.silent, self.encoder.skipped, self.encoder.encoderDrops,
                        self.input.injected, self.encoder.encodeLatencyMs, self.encoder.rebuilds, self.encoder.hardware ? "hardware" : "software"))
             self.frames = 0
             self.bytes = 0

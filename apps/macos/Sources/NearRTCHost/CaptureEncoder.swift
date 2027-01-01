@@ -35,6 +35,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     var excludeApp: String?
     /// Drawn frames instead of the screen when started with `startSynthetic`.
     private(set) var synthetic: SyntheticSource?
+    private(set) var video: VideoSource?
     /// Rebuild the capture stream when the frames it delivers run more than
     /// `captureLagLimit` behind the screen for two seconds running.
     var captureWatchdog = false
@@ -131,6 +132,17 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         log("synthetic \(width)x\(height) \(fps) fps target \(kbps) kbps encoder=\(hardware ? "hardware" : "software")")
     }
 
+    /// No permissions needed either: the same encoder fed by a video file.
+    func startVideo(url: URL, fps: Int, kbps: Int) throws {
+        let source = try VideoSource(url: url)
+        guard let size = source.naturalSize else { throw Failure("video has no size") }
+        try prepare(width: size.width, height: size.height, fps: fps, kbps: kbps)
+        source.onFrame = { [weak self] buffer in self?.submit(buffer, time: CMTime(seconds: monotonic(), preferredTimescale: 1_000_000_000)) }
+        source.start(fps: fps)
+        video = source
+        log("video \(size.width)x\(size.height) \(fps) fps target \(kbps) kbps encoder=\(hardware ? "hardware" : "software") \(url.path)")
+    }
+
     /// Per-interval counters for `host-stats`.
     func resetCounters() {
         skipped = 0
@@ -204,6 +216,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func stop() {
         synthetic?.stop()
+        video?.stop()
         if let stream { Task { try? await stream.stopCapture() } }
     }
 
