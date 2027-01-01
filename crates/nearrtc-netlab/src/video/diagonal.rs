@@ -222,7 +222,7 @@ mod tests {
         for p in [&pieces[0], &pieces[2]] {
             rx.ingest(p, 100, &mut out).unwrap();
         }
-        let repair = h.take(1, 1, 2, t);
+        let repair = h.take(1, 1, 2, t + Duration::from_millis(40));
         assert_eq!(repair, vec![pieces[1].clone()]);
         rx.ingest(&repair[0], 100, &mut out).unwrap();
         assert_eq!(&out[8..], &raw);
