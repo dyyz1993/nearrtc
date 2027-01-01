@@ -92,9 +92,17 @@ public final class MainActivity extends Activity implements android.view.Surface
             // With the numbers hidden (a benchmark records the screen), the
             // picture sits at the window's top edge, screen wide: the analyzer
             // looks for the stream's barcode band in the top quarter of the
-            // recording.
-            int w = getResources().getDisplayMetrics().widthPixels;
+            // recording. Never taller than the window, though: a phone lying
+            // in landscape has less height than a screen-wide picture needs,
+            // and a picture clipped by its window moves the probe's patch off
+            // the block (the Mi 8 read luma 0.44/0.56 and matched half its clicks).
+            android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
+            int w = metrics.widthPixels;
             int h = w * config.height / config.width;
+            if (h > metrics.heightPixels) {
+                h = metrics.heightPixels;
+                w = h * config.width / config.height;
+            }
             surface.setLayoutParams(new FrameLayout.LayoutParams(w, h, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         }
         // Pairing runs from here on; frames arrive once the host registers.
