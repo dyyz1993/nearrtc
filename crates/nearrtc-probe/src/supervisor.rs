@@ -467,7 +467,7 @@ mod tests {
         };
         assert_eq!(
             stats.to_json(),
-            "{\"sessions\":0,\"delivered\":0,\"gated\":0,\"failed\":0,\"dropped\":0,\"worker\":null,\"notes\":[\"a \\\"b\\\" \\\\\"]}"
+            "{\"sessions\":0,\"delivered\":0,\"gated\":0,\"concealed\":0,\"failed\":0,\"dropped\":0,\"worker\":null,\"notes\":[\"a \\\"b\\\" \\\\\"]}"
         );
     }
 

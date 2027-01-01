@@ -207,23 +207,55 @@ mod tests {
         let mut decrypt = Decrypt::new(&key()).unwrap();
         decrypt.set_conceal(true);
         // No keyframe yet: still gated.
-        assert!(decrypt.open(&delta_record()).unwrap().is_none());
+        assert!(decrypt.open(&sealed(0, 8, 0, b"p")).unwrap().is_none());
         assert_eq!(decrypt.gated, 1);
-        let mut later = delta_record();
-        later[..4].copy_from_slice(&9u32.to_be_bytes());
+        assert!(decrypt
+            .open(&sealed(0, 7, KEYFRAME, b"idr"))
+            .unwrap()
+            .is_some());
         // The record after a gap goes through, and the chain now expects the one after it.
-        let frame = decrypt.open(&later).unwrap().unwrap();
-        assert_eq!(frame.index, 8);
+        let frame = decrypt.open(&sealed(2, 9, 0, b"q")).unwrap().unwrap();
+        assert_eq!(frame.unit, b"q");
         assert_eq!(decrypt.concealed, 1);
-        assert_eq!(decrypt.expected, Some(10));
-        // A late replay of the missing record is not fed to the decoder twice over.
-        assert!(decrypt.open(&delta_record()).unwrap().is_none());
+        assert_eq!(decrypt.expected, Some(3));
+        // A late replay of the missing record is not fed after the decoder moved on.
+        assert!(decrypt.open(&sealed(1, 8, 0, b"p")).unwrap().is_none());
         assert_eq!(decrypt.gated, 2);
-        // Without the switch the gap is gated.
+        // Nor is a repeat of what went through.
+        assert!(decrypt.open(&sealed(2, 9, 0, b"q")).unwrap().is_none());
+        assert_eq!(decrypt.gated, 3);
+        assert_eq!(
+            decrypt.open(&sealed(3, 10, 0, b"r")).unwrap().unwrap().unit,
+            b"r"
+        );
+        // Without the switch the gap is gated, and its late replay still plays.
         let mut strict = Decrypt::new(&key()).unwrap();
-        strict.open(&keyframe_record()).unwrap().unwrap();
-        assert!(strict.open(&later).unwrap().is_none());
+        strict
+            .open(&sealed(0, 7, KEYFRAME, b"idr"))
+            .unwrap()
+            .unwrap();
+        assert!(strict.open(&sealed(2, 9, 0, b"q")).unwrap().is_none());
         assert_eq!(strict.concealed, 0);
+        assert_eq!(
+            strict.open(&sealed(1, 8, 0, b"p")).unwrap().unwrap().unit,
+            b"p"
+        );
+    }
+
+    /// A record numbered `number` carrying `index ‖ flags ‖ unit`, sealed the
+    /// way the supervisor seals it: the number is the aad.
+    fn sealed(number: u32, index: u32, flags: u8, unit: &[u8]) -> Vec<u8> {
+        let mut plain = index.to_be_bytes().to_vec();
+        plain.push(flags);
+        plain.extend_from_slice(unit);
+        let sealed = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key()).unwrap())
+            .seal(
+                Nonce::assume_unique_for_key([(number as u8).wrapping_add(1); 12]),
+                Aad::from(&number.to_be_bytes()),
+                &plain,
+            )
+            .unwrap();
+        record(number, &sealed)
     }
 
     #[test]
