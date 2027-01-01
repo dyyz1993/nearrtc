@@ -346,7 +346,7 @@ mod tests {
             (stats.completed, out)
         });
         std::thread::sleep(Duration::from_millis(30));
-        let paths = vec![Arc::new(tx)];
+        let paths = vec![tx];
         let mut sender = Sender::new(&paths, 3, false, false, false, false, false);
         for frame in &frames {
             sender.push(frame.len() as u32, frame)?;
