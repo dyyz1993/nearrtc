@@ -30,6 +30,28 @@ jobs:
         run: cargo test --manifest-path crates/Cargo.toml --workspace --locked
       - name: Build the video worker
         run: cargo build --manifest-path crates/Cargo.toml --locked --release --bin neartc-video
+  # The Android probe's JNI library, cross-compiled and kept as an artifact:
+  # a Java-only APK build then needs no Rust toolchain (`apps/android/build.sh`
+  # with LIB=). The runner's own NDK; the same two variables as build.sh.
+  android-aarch64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Cross-compile the probe library
+        run: |
+          NDK=${ANDROID_NDK_LATEST_HOME:?no NDK on the runner}
+          TC=$(ls -d "$NDK"/toolchains/llvm/prebuilt/* | tail -1)/bin
+          export AR_aarch64_linux_android="$TC/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TC/aarch64-linux-android24-clang"
+          cd crates && cargo build --release --target aarch64-linux-android --features android -p nearrtc-probe --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libnearrtc_probe-aarch64-linux-android
+          path: crates/target/aarch64-linux-android/release/libnearrtc_probe.so
+          if-no-files-found: error
   # The two-host bench's stdlib-only parts (UDP forwarder, control channel,
   # offline merge, rate controller) on the platforms the product targets.
   lab-python-windows:

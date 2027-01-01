@@ -191,8 +191,10 @@ cargo test --manifest-path crates/Cargo.toml --workspace --locked
 cd network-lab/video && python -B -m unittest test_bench_shaper test_bench_merge test_bench_channel test_refine test_sps
 # 安卓 APK（需要 JDK、Android SDK build-tools/platform、NDK；不用 Gradle）
 SDK=~/Android/Sdk apps/android/build.sh apps/android/build
-# 只改了 Java 时复用上次的 .so，几秒出包
-LIB=/path/libnearrtc_probe.so apps/android/build.sh apps/android/build
+# 只改了 Java 时复用上次的 .so，几秒出包。.so 不必本机交叉编：CI 的
+# android-aarch64 任务每次推送都把它当产物上传（libnearrtc_probe-aarch64-linux-android）
+gh run download -n libnearrtc_probe-aarch64-linux-android -D /tmp/probe-so
+LIB=/tmp/probe-so/libnearrtc_probe.so apps/android/build.sh apps/android/build
 # iOS 模拟器包（需要 rustup 的 aarch64-apple-ios-sim 和 Xcode）
 apps/ios/NearRTCProbe/build.sh apps/ios/NearRTCProbe/build sim
 # iOS 模拟器对同机合成宿主跑一场（目录、宿主、录屏、日志都由脚本起停）
