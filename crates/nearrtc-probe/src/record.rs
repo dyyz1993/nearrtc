@@ -248,14 +248,14 @@ mod tests {
         let mut plain = index.to_be_bytes().to_vec();
         plain.push(flags);
         plain.extend_from_slice(unit);
-        let sealed = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key()).unwrap())
-            .seal(
+        LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key()).unwrap())
+            .seal_in_place_append_tag(
                 Nonce::assume_unique_for_key([(number as u8).wrapping_add(1); 12]),
-                Aad::from(&number.to_be_bytes()),
-                &plain,
+                Aad::from(&number.to_be_bytes()[..]),
+                &mut plain,
             )
             .unwrap();
-        record(number, &sealed)
+        record(number, &plain)
     }
 
     #[test]
