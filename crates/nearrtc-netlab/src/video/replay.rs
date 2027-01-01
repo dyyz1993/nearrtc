@@ -219,7 +219,7 @@ pub(super) struct Requests {
     /// How long a request for a hole keeps the next one for it back: a round
     /// trip and the sender's reaction, set by `Path`. Zero is the shipped
     /// budget, `WAIT`.
-    retry: Duration,
+    pub(super) retry: Duration,
 }
 impl Requests {
     pub fn predict(&mut self, id: u32, silence: Duration, now: Instant) -> Option<(u32, u8)> {

@@ -919,7 +919,8 @@ mod tests {
     #[test]
     fn the_waits_are_the_shipped_ones_on_a_short_trip_and_grow_with_a_long_one() -> io::Result<()> {
         let socket = UdpSocket::bind("127.0.0.1:0")?;
-        let path = Path::new(socket, socket.local_addr()?, &[3; 32], 0, false)?;
+        let peer = socket.local_addr()?;
+        let path = Path::new(socket, peer, &[3; 32], 0, false)?;
         let ms = Duration::from_millis;
         let shipped = (replay::WAIT, super::super::receive::CONCEAL_WAIT);
         assert_eq!(path.waits(), shipped);
