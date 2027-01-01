@@ -182,11 +182,11 @@ impl Receiver {
         }
         let mut mask = 0u8;
         for i in 0..(last - start).min(5) {
-            if self
-                .frames
-                .get(&(start + i))
-                .is_none_or(|f| f.remaining != 0)
-            {
+            // The hole itself, and a picture behind it with no shard at all. One
+            // still arriving is not asked for: whole pictures were re-sent for
+            // it (50 datagrams a request, and the burst made new holes); it
+            // becomes the first hole, with its shard map, once this one is done.
+            if i == 0 || !self.frames.contains_key(&(start + i)) {
                 mask |= 1 << i;
             }
         }
@@ -536,6 +536,23 @@ mod tests {
         assert_eq!(r.completed, WINDOW);
         assert_eq!(u32::from_be_bytes(out[..4].try_into().unwrap()), 1);
         assert!(r.frames.is_empty());
+    }
+
+    #[test]
+    fn a_request_names_the_hole_and_wholly_missing_pictures_not_ones_still_arriving() {
+        let mut r = Receiver {
+            motion: true,
+            ..Receiver::default()
+        };
+        let mut out = Vec::new();
+        // Record 1 never came, 2 is half here, 3 is whole, 4 never came, 5 is whole.
+        for (id, size) in [(2, CHUNK + 1), (3, 1), (5, 1)] {
+            r.ingest(&packet(id, size, 0), 10, &mut out).unwrap();
+        }
+        assert_eq!(
+            r.missing(Instant::now()),
+            Some((1, 0b1001, replay::Shards::MAX))
+        );
     }
 
     #[test]

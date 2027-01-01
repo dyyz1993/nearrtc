@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 pub(super) const WINDOW: u32 = 21;
 pub(super) const WAIT: Duration = Duration::from_millis(550);
-/// What one request may put back on the wire.
-const BUDGET: usize = 64 * 1024;
+/// What one request may put back on the wire: a whole keyframe, once.
+const BUDGET: usize = 192 * 1024;
 /// The largest record kept for replay: a 1080p keyframe at 8 Mbps is 80–200 KB.
 const KEEP: usize = 256 * 1024;
 /// About a second at 60 fps.
@@ -33,14 +33,11 @@ pub(super) struct History {
 }
 
 impl History {
-    pub fn store(&mut self, id: u32, body: &[u8], independent: bool, compact: bool, now: Instant) {
-        // Nothing before a keyframe is asked for once it is out: the viewer
-        // that has it moved on and the one that lost it asks for the keyframe.
-        // The keyframe itself is kept — its own lost shards are the most
-        // expensive hole there is.
-        if independent {
-            self.frames.clear();
-        }
+    pub fn store(&mut self, id: u32, body: &[u8], _independent: bool, compact: bool, now: Instant) {
+        // A keyframe is kept like any other picture (its own lost shards are
+        // the most expensive hole there is) and retires nothing: the picture
+        // just before it is asked for while the keyframe waits behind the hole.
+        // HISTORY and MAX_AGE bound the memory.
         if body.is_empty() || body.len() > KEEP {
             return;
         }
@@ -266,11 +263,13 @@ mod tests {
         assert!(history
             .take(65, 1, Shards::MAX, now + MAX_AGE + Duration::from_millis(1))
             .is_empty());
-        // A keyframe retires what came before it and is kept itself.
+        // A keyframe is kept, and does not retire the picture before it.
         history.store(101, &[0; 100], true, false, now);
-        assert_eq!(history.frames.len(), 1);
+        assert_eq!(history.frames.len(), HISTORY);
         let kept = history.take(101, 1, Shards::MAX, now + Duration::from_millis(200));
         assert_eq!(frame_id(&kept[0]), 101);
+        let before = history.take(100, 1, Shards::MAX, now + Duration::from_millis(400));
+        assert_eq!(frame_id(&before[0]), 100);
         for i in 102..107 {
             history.store(i, &[8; 2500], false, false, now);
         }
@@ -278,12 +277,12 @@ mod tests {
             102,
             HINT | MASK,
             Shards::MAX,
-            now + Duration::from_millis(400),
+            now + Duration::from_millis(600),
         );
         assert_eq!(frame_id(packets.last().unwrap()), 106);
         assert!(packets.iter().map(|p| p.len() + 69).sum::<usize>() <= BUDGET);
         history.store(107, &[2; KEEP + 1], false, false, now);
-        assert_eq!(history.frames.len(), 6);
+        assert_eq!(history.frames.len(), HISTORY);
     }
 
     #[test]
@@ -316,7 +315,7 @@ mod tests {
         assert_eq!(tail.len(), 13);
         // What an 8 Mbps 60 fps picture is: 17 KB, kept like any other.
         h.store(502, &[8; 17 * 1024], false, false, now);
-        assert_eq!(h.frames.len(), 2);
+        assert_eq!(h.frames.len(), 3);
     }
 
     #[test]

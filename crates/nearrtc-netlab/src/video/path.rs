@@ -633,8 +633,13 @@ impl Path {
                     );
                     if !records.is_empty() {
                         eprintln!("replay={first} packets={}", records.len());
-                        for packet in records {
-                            let _ = self.write(MEDIA, &packet, addr);
+                        for (n, packet) in records.iter().enumerate() {
+                            // Eight datagrams a millisecond: a repair goes out like
+                            // a frame does, not as one burst a Wi-Fi link drops whole.
+                            if n > 0 && n % 8 == 0 {
+                                std::thread::sleep(Duration::from_millis(1));
+                            }
+                            let _ = self.write(MEDIA, packet, addr);
                         }
                     }
                 }
