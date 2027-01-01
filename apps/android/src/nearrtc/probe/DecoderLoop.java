@@ -223,6 +223,8 @@ final class DecoderLoop implements Runnable {
         // `.low_latency` decoder next to the usual one, and the usual one
         // holds a frame until the next one is in whatever the switches say.
         codec = config.codecName.isEmpty() ? MediaCodec.createDecoderByType("video/avc") : MediaCodec.createByCodecName(config.codecName);
+        // Which one the platform handed over: a phone's default may be the software decoder.
+        Log.i(TAG, "decoder " + codec.getName());
         if (!config.lowLatency || !configureLowLatency()) {
             configurePlain();
         }
