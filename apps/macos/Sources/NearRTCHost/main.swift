@@ -175,9 +175,9 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         stats = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
-            log(String(format: "host-stats frames=%d keys=%d idr_req=%d kbps=%.0f target=%d key_kb=%d max_au_kb=%d sent=%d drawn=%d silent=%d skipped=%d encdropped=%d injected=%d enc_ms=%.0f rebuilds=%d encoder=%@",
+            log(String(format: "host-stats frames=%d keys=%d idr_req=%d kbps=%.0f target=%d key_kb=%d max_au_kb=%d sent=%d drawn=%d silent=%d skipped=%d encdropped=%d injected=%d enc_ms=%.0f flip_ms=%@ rebuilds=%d encoder=%@",
                        self.frames, self.keys, self.keyframeRequests, Double(self.bytes) * 8 / 1000 / 2, self.encoder.targetKbps, self.encoder.keyBytes / 1024, self.encoder.maxUnit / 1024, self.supervisor?.sentFrames ?? 0, self.encoder.synthetic?.drawn ?? self.encoder.video?.drawn ?? 0, self.encoder.silent, self.encoder.skipped, self.encoder.encoderDrops,
-                       self.input.injected, self.encoder.encodeLatencyMs, self.encoder.rebuilds, self.encoder.hardware ? "hardware" : "software"))
+                       self.input.injected, self.encoder.encodeLatencyMs, self.encoder.flipLatencyMs < 0 ? "-" : String(format: "%.0f", self.encoder.flipLatencyMs), self.encoder.rebuilds, self.encoder.hardware ? "hardware" : "software"))
             self.frames = 0
             self.bytes = 0
             self.keys = 0

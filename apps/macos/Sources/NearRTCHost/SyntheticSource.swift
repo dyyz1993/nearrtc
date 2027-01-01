@@ -16,6 +16,10 @@ final class SyntheticSource {
     private let height: Int
     private var count: Int64 = 0
     private var bright = false
+    private var clickAt = -1.0
+    /// The click's wait for the frame that carries it, in ms, set by `tick()`
+    /// for the frame about to go out; -1 when that frame carries no click.
+    private(set) var flipWaitMs = -1.0
     private(set) var drawn = 0
 
     init(width: Int, height: Int) throws {
@@ -50,7 +54,10 @@ final class SyntheticSource {
 
     /// The viewer clicked: the probe block flips on the next frame.
     func click() {
-        queue.async { [self] in bright.toggle() }
+        queue.async { [self] in
+            clickAt = monotonic()
+            bright.toggle()
+        }
     }
 
     /// Same layout as the probe target window: surround and centre block in
@@ -82,6 +89,8 @@ final class SyntheticSource {
         let digit = Int(count % 10)
         if let glyph = digits[(bright ? 10 : 0) + digit] { context.draw(glyph, in: block) }
         if let caption { context.draw(caption, in: CGRect(x: 0, y: h - 30, width: w, height: 20)) }
+        flipWaitMs = clickAt < 0 ? -1 : (monotonic() - clickAt) * 1000
+        clickAt = -1
         onFrame?(buffer)
     }
 
