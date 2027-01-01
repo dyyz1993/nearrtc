@@ -334,9 +334,16 @@ impl Path {
     }
 
     // One repair round trip: the request, then the first shard it brought
-    // back. The estimate moves an eighth of the way to each sample.
+    // back. The estimate moves an eighth of the way to each sample. A sample
+    // past twice the estimate is a repair whose first answer was lost whole
+    // (the second one answers): left out, or each lost repair would push the
+    // wait out and the next re-ask would be later still.
     pub fn sample_rtt(&self, sample: Duration) {
-        if sample < Duration::from_millis(1) || sample > Duration::from_secs(3) {
+        let current = self.srtt();
+        if sample < Duration::from_millis(1)
+            || sample > Duration::from_secs(3)
+            || (current > Duration::ZERO && sample > current * 2)
+        {
             return;
         }
         let micros = sample.as_micros() as i64;
@@ -358,9 +365,10 @@ impl Path {
     }
 
     /// How long the viewer waits for a repair before it asks again for the
-    /// same hole: a round trip and the sender's reaction, never under the
-    /// shipped spacing.
-    fn retry(&self) -> Duration {
+    /// same hole that has shown no progress: a round trip and the sender's
+    /// reaction, never under the shipped spacing. A hole whose repair partly
+    /// arrived is asked again after [`replay::PROGRESS_GAP`] instead.
+    pub(super) fn retry(&self) -> Duration {
         (self.srtt() + Duration::from_millis(60))
             .clamp(Duration::from_millis(155), Duration::from_millis(600))
     }
@@ -368,10 +376,10 @@ impl Path {
     /// The two waits for a missing record: the replay budget of the shipped
     /// policy, and the conceal policy's short wait. Both are the shipped
     /// constants on a short round trip (the budget never shrinks below
-    /// `replay::WAIT`); the budget grows to cover two retries, the conceal
-    /// wait is one and a half round trips.
+    /// `replay::WAIT`); the budget grows to cover two retries and a repair's
+    /// spread, the conceal wait is one and a half round trips.
     pub fn waits(&self) -> (Duration, Duration) {
-        let hold = (self.retry() * 2 + Duration::from_millis(200))
+        let hold = (self.retry() * 2 + Duration::from_millis(250))
             .max(replay::WAIT)
             .min(Duration::from_millis(1000));
         (
@@ -446,6 +454,26 @@ impl Path {
         if !self.spaced().start(first, flags, Instant::now()) {
             return false;
         }
+        self.write_request(first, flags, fragments);
+        true
+    }
+
+    /// Like `request_replay` for a hole whose repair partly arrived: the
+    /// same hole may be named again after [`replay::PROGRESS_GAP`], not a
+    /// whole round trip — what is still missing is known, and the rest of
+    /// the first repair is not coming.
+    pub fn request_replay_after_progress(
+        &self,
+        first: u32,
+        flags: u8,
+        fragments: replay::Shards,
+    ) -> bool {
+        let mut requests = self.requests.lock().unwrap();
+        requests.retry = replay::PROGRESS_GAP;
+        if !requests.start(first, flags, Instant::now()) {
+            return false;
+        }
+        drop(requests);
         self.write_request(first, flags, fragments);
         true
     }
@@ -945,6 +973,12 @@ mod tests {
         assert_eq!(path.srtt(), ms(120));
         path.sample_rtt(Duration::from_secs(5));
         assert_eq!(path.srtt(), ms(120));
+        // A repair answered only by its second attempt reads as two round
+        // trips: left out, or every lost repair would push the waits out.
+        path.sample_rtt(ms(300));
+        assert_eq!(path.srtt(), ms(120));
+        path.sample_rtt(ms(200));
+        assert_eq!(path.srtt(), ms(130));
         // A long trip: two retries and a keyframe's spread to hold, one and a
         // half round trips to conceal, and a window that covers the whole wait.
         path.srtt.store(400_000, Ordering::Relaxed);
@@ -953,8 +987,8 @@ mod tests {
         assert_eq!(replay::window(hold), replay::WINDOW_MAX);
         path.srtt.store(250_000, Ordering::Relaxed);
         let (hold, _) = path.waits();
-        assert_eq!(hold, ms(820));
-        assert_eq!(replay::window(hold), replay::WINDOW + 16);
+        assert_eq!(hold, ms(870));
+        assert_eq!(replay::window(hold), replay::WINDOW + 19);
         Ok(())
     }
 

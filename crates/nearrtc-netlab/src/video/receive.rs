@@ -24,6 +24,10 @@ pub struct Receiver {
     pub(super) arrived: Option<u32>,
     /// Outstanding requests with the time each went out, oldest first.
     pub(super) probes: VecDeque<(u32, Instant)>,
+    /// The last request for the current hole and when it went out.
+    pub(super) last_ask: Option<(u32, Instant)>,
+    /// When a shard last arrived for the hole itself.
+    pub(super) progress: Option<(u32, Instant)>,
     pub(super) temporal: temporal::History,
     pub(super) frames: BTreeMap<u32, Frame>,
     pub(super) next: u32,
@@ -228,6 +232,15 @@ impl Receiver {
         self.probes.remove(i).map(|(_, at)| at)
     }
 
+    // The hole's progress since its last request, when there was one: a
+    // repair that partly arrived, so what is still missing is known and the
+    // rest of that repair is not coming.
+    fn progressed_since_ask(&self, hole: u32) -> Option<Instant> {
+        let (_, asked) = self.last_ask?;
+        let (id, at) = self.progress?;
+        (id == hole && at > asked).then_some(at)
+    }
+
     // Experiment (`parallel`): the first hole beyond the five-record mask whose
     // absence a later complete record already proves, with a mask of the
     // incomplete records that follow it. Requesting it now lets two nearby
@@ -358,11 +371,32 @@ pub fn receive<W: Write>(
             if let Some(at) = state.answered(id) {
                 sockets[index].sample_rtt(at.elapsed());
             }
+            // A shard for the hole itself is progress: what is still
+            // missing is known now, and the rest of that repair is not coming.
+            if id == state.next {
+                state.progress = Some((id, Instant::now()));
+            }
         }
         let now = Instant::now();
         if let Some((start, mask, fragments)) = state.missing(now) {
-            if sockets[index].request_replay(start, mask, fragments) {
-                state.asked(start, now);
+            let progressed = state.progressed_since_ask(start);
+            let due = match state.last_ask {
+                Some((id, at)) if id == start => match progressed {
+                    Some(at) => now.duration_since(at) >= replay::PROGRESS_GAP,
+                    None => now.duration_since(at) >= sockets[index].retry(),
+                },
+                _ => true,
+            };
+            if due {
+                let sent = if progressed.is_some() {
+                    sockets[index].request_replay_after_progress(start, mask, fragments)
+                } else {
+                    sockets[index].request_replay(start, mask, fragments)
+                };
+                if sent {
+                    state.asked(start, now);
+                    state.last_ask = Some((start, now));
+                }
             }
             if lab().parallel {
                 if let Some((hole, flags)) = state.second_hole(start) {
@@ -624,6 +658,25 @@ mod tests {
         // Once answered, a new hole in the same record starts a new clock.
         r.asked(7, t + Duration::from_millis(40));
         assert_eq!(r.answered(7), Some(t + Duration::from_millis(40)));
+    }
+
+    #[test]
+    fn a_partly_repaired_hole_is_progress_only_after_its_request() {
+        let mut r = Receiver::default();
+        let t = Instant::now();
+        // Nothing was asked yet: no progress to speak of.
+        r.progress = Some((5, t));
+        assert_eq!(r.progressed_since_ask(5), None);
+        r.last_ask = Some((5, t + Duration::from_millis(10)));
+        assert_eq!(r.progressed_since_ask(5), None);
+        // A shard of the hole arrives after the request: progress.
+        r.progress = Some((5, t + Duration::from_millis(260)));
+        assert_eq!(
+            r.progressed_since_ask(5),
+            Some(t + Duration::from_millis(260))
+        );
+        // Progress of another hole is not this hole's.
+        assert_eq!(r.progressed_since_ask(6), None);
     }
 
     #[test]

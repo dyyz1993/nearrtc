@@ -37,6 +37,10 @@ const MAX_AGE: Duration = Duration::from_millis(2000);
 /// takes that long over a keyframe — and those are records the sender has
 /// only just sent; re-sending them whole was a 60-datagram burst a keyframe.
 const IN_FLIGHT: Duration = Duration::from_millis(35);
+/// After a repair's shards have partly arrived, the hole is asked again
+/// this long after the last of them: what is still missing is known, and
+/// the rest of that repair is not coming.
+pub(super) const PROGRESS_GAP: Duration = Duration::from_millis(40);
 pub(super) const MASK: u8 = 0x1f;
 pub(super) const HINT: u8 = 0x80;
 /// The first hole's missing shards, one bit each; a shard past the map is
