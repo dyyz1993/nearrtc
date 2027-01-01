@@ -248,14 +248,17 @@ mod tests {
         let mut plain = index.to_be_bytes().to_vec();
         plain.push(flags);
         plain.extend_from_slice(unit);
+        let nonce = [(number as u8).wrapping_add(1); 12];
         LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key()).unwrap())
             .seal_in_place_append_tag(
-                Nonce::assume_unique_for_key([(number as u8).wrapping_add(1); 12]),
+                Nonce::assume_unique_for_key(nonce),
                 Aad::from(&number.to_be_bytes()[..]),
                 &mut plain,
             )
             .unwrap();
-        record(number, &plain)
+        let mut body = nonce.to_vec();
+        body.extend(plain);
+        record(number, &body)
     }
 
     #[test]
