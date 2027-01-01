@@ -13,7 +13,8 @@ final class TransportBridge {
     private var thread: Thread?
     private var running = false
 
-    func start(keyHex: String, directory: String, local: String) throws {
+    func start(keyHex: String, directory: String, local: String, conceal: Bool = false) throws {
+        nearrtc_probe_set_conceal(conceal ? 1 : 0)
         let code = keyHex.withCString { key in
             directory.withCString { at in
                 local.withCString { mine in nearrtc_probe_start(key, at, mine) }

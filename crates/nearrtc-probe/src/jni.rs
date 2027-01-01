@@ -85,6 +85,17 @@ pub extern "system" fn Java_nearrtc_probe_Transport_start<'local>(
     }
 }
 
+/// `setConceal(on)`: records past a gap go on to the decoder instead of
+/// waiting for the keyframe; call before `start`.
+#[no_mangle]
+pub extern "system" fn Java_nearrtc_probe_Transport_setConceal<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    on: jboolean,
+) {
+    crate::set_conceal(on != 0);
+}
+
 /// `poll(timeoutMs)`: the next frame as `index u32 ‖ flags u8 ‖ access unit`,
 /// or null on timeout or a session change.
 #[no_mangle]

@@ -17,6 +17,9 @@ struct ProbeConfig: Decodable {
     let probe: Double
     let runSeconds: Double
     let logFile: String
+    /// Records past a gap go on to the decoder instead of waiting for the
+    /// next keyframe; absent is off.
+    let conceal: Bool?
 }
 
 func fail(_ text: String) -> Never {
@@ -60,7 +63,9 @@ final class ProbeViewController: UIViewController {
         do {
             let transport = TransportBridge()
             transport.onFrame = { [weak self] key, unit in self?.decoder.submit(key: key, unit) }
-            try transport.start(keyHex: config.key, directory: config.directory, local: config.local)
+            try transport.start(
+                keyHex: config.key, directory: config.directory, local: config.local,
+                conceal: config.conceal == true)
             self.transport = transport
 
             guard let device = MTLCreateSystemDefaultDevice() else { fail("no Metal device") }

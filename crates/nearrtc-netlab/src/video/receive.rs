@@ -14,6 +14,9 @@ pub struct Receiver {
     pub(super) delayed: bool,
     pub(super) diagonal: diagonal::Decoder,
     pub(super) gap: Option<(u32, Instant)>,
+    /// How long a hole at `next` is kept for the replay before the records
+    /// after it go on; `None` is the shipped budget, [`replay::WAIT`].
+    pub(super) hold: Option<Duration>,
     pub(super) temporal: temporal::History,
     pub(super) frames: BTreeMap<u32, Frame>,
     pub(super) next: u32,
@@ -21,6 +24,10 @@ pub struct Receiver {
     pub(super) duplicates: u64,
     pub(super) repaired: usize,
 }
+
+/// The conceal policy's wait for a missing record: about one and a half round
+/// trips on the impaired profiles, so a replay that is coming still lands.
+pub(super) const CONCEAL_WAIT: Duration = Duration::from_millis(120);
 
 impl Receiver {
     pub(super) fn ingest(
@@ -103,10 +110,11 @@ impl Receiver {
             return Ok(());
         }
         // Keep the decoder chain intact for one bounded round trip.
+        let wait = self.hold.unwrap_or(replay::WAIT);
         let limit = if self.motion
             && !self
                 .gap
-                .is_some_and(|(n, t)| n == self.next && t.elapsed() >= replay::WAIT)
+                .is_some_and(|(n, t)| n == self.next && t.elapsed() >= wait)
         {
             replay::WINDOW
         } else {
@@ -300,6 +308,7 @@ pub fn receive<W: Write>(
         let skipped = state.next - state.completed;
         state.motion = sockets[index].motion_replay();
         state.delayed = sockets[index].delayed();
+        state.hold = sockets[index].conceal().then_some(CONCEAL_WAIT);
         state.ingest(&wire, count, &mut output)?;
         sockets[index].delivered(state.next);
         if let Some((start, mask, fragments)) = state.missing(Instant::now()) {
@@ -526,6 +535,41 @@ mod tests {
         assert_eq!(r.completed, WINDOW);
         assert_eq!(u32::from_be_bytes(out[..4].try_into().unwrap()), 1);
         assert!(r.frames.is_empty());
+    }
+
+    #[test]
+    fn conceal_gives_up_on_a_hole_after_the_short_wait_not_the_replay_window() {
+        // The replay arm, with a hole at record 1 and six records held behind
+        // it: well within the replay window of 21.
+        let stuck = || {
+            let mut r = Receiver::default();
+            r.motion = true;
+            let mut out = Vec::new();
+            r.ingest(&packet(0, 1, 0), 60, &mut out).unwrap();
+            r.ingest(&packet(1, CHUNK + 1, 0), 60, &mut out).unwrap();
+            for id in 2..8 {
+                r.ingest(&packet(id, 1, 0), 60, &mut out).unwrap();
+                r.missing(Instant::now());
+            }
+            assert_eq!(r.completed, 1);
+            r
+        };
+        let aged = |r: &mut Receiver| r.gap = r.gap.map(|(n, _)| (n, Instant::now() - CONCEAL_WAIT));
+        // Under conceal the hole is skipped once the short wait is over, and
+        // the records held behind it go on together.
+        let mut conceal = stuck();
+        conceal.hold = Some(CONCEAL_WAIT);
+        aged(&mut conceal);
+        let mut out = Vec::new();
+        conceal.ingest(&packet(8, 1, 0), 60, &mut out).unwrap();
+        assert_eq!(conceal.completed, 8);
+        assert_eq!(conceal.next, 9);
+        assert_eq!(out.len(), 7 * 9);
+        // Without the switch the same aged hole is still within the replay budget.
+        let mut strict = stuck();
+        aged(&mut strict);
+        strict.ingest(&packet(8, 1, 0), 60, &mut Vec::new()).unwrap();
+        assert_eq!(strict.completed, 1);
     }
 
     #[test]

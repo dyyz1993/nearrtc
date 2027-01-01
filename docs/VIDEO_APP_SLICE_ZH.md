@@ -66,7 +66,7 @@ ScreenCaptureKit ─▶ VideoToolbox H.264 ─▶ resumption.py sender --avcc �
 cargo build --locked --release --manifest-path crates/Cargo.toml --bin neartc-video
 python3.12 -m venv ~/.venvs/nearrtc-video && ~/.venvs/nearrtc-video/bin/pip install cryptography   # 监督进程只需要这个
 cd apps/macos && swift build -c release
-cd ../../network-lab/video && ~/.venvs/nearrtc-video/bin/python -B -m unittest test_resumption      # 8 个用例，含真实 worker 回环
+cd ../../network-lab/video && ~/.venvs/nearrtc-video/bin/python -B -m unittest test_resumption      # 10 个用例，含真实 worker 回环和门的 --conceal 开关
 ```
 
 两端共用一个配对密钥文件（64 个十六进制字符，mode 600）：`openssl rand -hex 32 > ~/.nearrtc-pair.key && chmod 600 ~/.nearrtc-pair.key`。两台机器时先 `shasum -a 256` 对指纹。

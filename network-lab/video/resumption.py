@@ -214,6 +214,7 @@ class Endpoint:
         on_sent=None,
         pace=False,
         protect=False,
+        conceal=False,
         event=None,
         binary=BINARY,
     ):
@@ -223,6 +224,12 @@ class Endpoint:
         self.event = event or (lambda name: print(name, file=sys.stderr, flush=True))
         self.binary = binary
         self.protect = protect
+        # NEARRTC_LAB_CONCEAL: the viewer's gate lets records past a gap
+        # through (the decoder papers over the missing picture) and its
+        # receiver gives up on a missing record after 120 ms instead of the
+        # replay budget.
+        self.conceal = conceal and not sender
+        self.concealed = 0
         self.on_report = on_report
         self.on_sent = on_sent
         # NEARRTC_PACE: the worker spreads each frame over the measured link.
@@ -272,12 +279,14 @@ class Endpoint:
             "latest": "protect-replay",
         }[self.protect]
         env = None
-        if self.on_report or self.pace:
+        if self.on_report or self.pace or self.conceal:
             env = dict(os.environ)
             if self.on_report:
                 env["NEARRTC_REPORT"] = "1"
             if self.pace:
                 env["NEARRTC_PACE"] = "1"
+            if self.conceal:
+                env["NEARRTC_LAB_CONCEAL"] = "1"
         proc = await asyncio.create_subprocess_exec(
             self.binary,
             mode if self.sender else "recv-managed",
@@ -355,7 +364,14 @@ class Endpoint:
                 index, flags = HEADER.unpack_from(frame)
                 key = bool(flags & KEYFRAME)
                 if num != expected and not key:
-                    continue
+                    # A record newer than the expected one is a gap the
+                    # receiver gave up on; older, a late replay. Concealing
+                    # lets the first kind go on: the decoder papers over the
+                    # missing picture until the keyframe asked for arrives.
+                    ahead = expected is not None and num > expected
+                    if not (self.conceal and ahead):
+                        continue
+                    self.concealed += 1
                 expected = num + 1
                 await self.on_frame(index, key, frame[HEADER.size :])
                 if flags & ECO:
@@ -505,6 +521,12 @@ async def main():
     p.add_argument("role", choices=("directory", "sender", "viewer"))
     p.add_argument("directory", type=address)
     p.add_argument("--local", type=address)
+    p.add_argument(
+        "--conceal",
+        action="store_true",
+        help="viewer: records past a gap go on to the decoder and a missing one is "
+        "given up after 120 ms, instead of waiting for the next keyframe",
+    )
     p.add_argument(
         "--reserve", action="store_true", help="cap live video at 9.6 Mbps for transport headroom"
     )
@@ -736,6 +758,7 @@ async def main():
             shape=shape,
             on_frame=receive,
             protect=protection,
+            conceal=args.conceal,
             on_report=budget.report
             if budget
             else controller.report

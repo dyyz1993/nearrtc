@@ -34,6 +34,14 @@ pub struct Decrypt {
     indication: Option<u32>,
     pub gated: u64,
     pub failed: u64,
+    /// With it, a record newer than the expected one goes on to the decoder:
+    /// the receiver gave up on the one before, and the decoder papers over
+    /// the missing picture with the one it has until the keyframe the
+    /// receiver asks for arrives. Off, everything waits for that keyframe —
+    /// under steady loss that is a freeze every time.
+    conceal: bool,
+    /// Records let through ahead of a gap.
+    pub concealed: u64,
 }
 
 impl Decrypt {
@@ -44,7 +52,13 @@ impl Decrypt {
             indication: None,
             gated: 0,
             failed: 0,
+            conceal: false,
+            concealed: 0,
         })
+    }
+
+    pub fn set_conceal(&mut self, on: bool) {
+        self.conceal = on;
     }
 
     /// `record` is what the receiver wrote: `num ‖ size ‖ nonce ‖ ciphertext
@@ -67,8 +81,15 @@ impl Decrypt {
         let keyframe = flags & KEYFRAME != 0;
         let number = u32::from_be_bytes(number);
         if self.expected != Some(number) && !keyframe {
-            self.gated += 1;
-            return Ok(None);
+            // Ahead of the expected record is a gap; behind it, a late replay.
+            let ahead = self
+                .expected
+                .is_some_and(|expected| number.wrapping_sub(expected) < u32::MAX / 2);
+            if !(self.conceal && ahead) {
+                self.gated += 1;
+                return Ok(None);
+            }
+            self.concealed += 1;
         }
         self.expected = Some(number.wrapping_add(1));
         Ok(Some(Frame {
@@ -179,6 +200,30 @@ mod tests {
         assert_eq!(decrypt.open(&delta_record()).unwrap().unwrap().unit, b"ABC");
         // The record was already consumed: a repeat is gated again.
         assert!(decrypt.open(&delta_record()).unwrap().is_none());
+    }
+
+    #[test]
+    fn conceal_lets_a_record_past_a_gap_but_not_a_repeat_or_a_delta_before_the_first_keyframe() {
+        let mut decrypt = Decrypt::new(&key()).unwrap();
+        decrypt.set_conceal(true);
+        // No keyframe yet: still gated.
+        assert!(decrypt.open(&delta_record()).unwrap().is_none());
+        assert_eq!(decrypt.gated, 1);
+        let mut later = delta_record();
+        later[..4].copy_from_slice(&9u32.to_be_bytes());
+        // The record after a gap goes through, and the chain now expects the one after it.
+        let frame = decrypt.open(&later).unwrap().unwrap();
+        assert_eq!(frame.index, 8);
+        assert_eq!(decrypt.concealed, 1);
+        assert_eq!(decrypt.expected, Some(10));
+        // A late replay of the missing record is not fed to the decoder twice over.
+        assert!(decrypt.open(&delta_record()).unwrap().is_none());
+        assert_eq!(decrypt.gated, 2);
+        // Without the switch the gap is gated.
+        let mut strict = Decrypt::new(&key()).unwrap();
+        strict.open(&keyframe_record()).unwrap().unwrap();
+        assert!(strict.open(&later).unwrap().is_none());
+        assert_eq!(strict.concealed, 0);
     }
 
     #[test]

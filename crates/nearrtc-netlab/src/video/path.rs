@@ -262,6 +262,10 @@ pub struct Path {
     /// Where the single-byte keyframe request goes: stdout for the worker,
     /// anything else for an in-process viewer.
     command: Mutex<Box<dyn Write + Send>>,
+    /// The conceal policy: a missing record is given up after the short wait
+    /// (`receive::CONCEAL_WAIT`, 120 ms) instead of the replay budget, and
+    /// the records after it go on to the decoder.
+    conceal: AtomicBool,
     sender: bool,
     index: u8,
 }
@@ -290,6 +294,7 @@ impl Path {
             held: AtomicU32::new(u32::MAX),
             link: AtomicU32::new(0),
             command: Mutex::new(Box::new(io::stdout())),
+            conceal: AtomicBool::new(false),
             sender,
             index,
         }))
@@ -297,6 +302,14 @@ impl Path {
 
     pub fn set_output(&self, out: Box<dyn Write + Send>) {
         *self.command.lock().unwrap() = out;
+    }
+
+    pub fn set_conceal(&self, on: bool) {
+        self.conceal.store(on, Ordering::Release);
+    }
+
+    pub fn conceal(&self) -> bool {
+        self.conceal.load(Ordering::Acquire)
     }
 
     fn target(&self) -> SocketAddr {

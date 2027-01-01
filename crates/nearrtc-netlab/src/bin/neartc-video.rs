@@ -63,6 +63,11 @@ fn main() -> io::Result<()> {
         role = "protect-balanced".into();
     }
     if managed {
+        if lab().conceal {
+            for path in &sockets {
+                path.set_conceal(true);
+            }
+        }
         let paths = sockets.clone();
         // EOF still terminates the transport on a supervisor crash.
         std::thread::spawn(move || {

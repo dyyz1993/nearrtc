@@ -49,8 +49,11 @@ pub struct Stats {
     pub sessions: u64,
     pub delivered: u64,
     pub gated: u64,
+    /// Records let through ahead of a gap (the decoder conceals the missing picture).
+    pub concealed: u64,
     pub failed: u64,
-    /// Frames the decoder did not take in time; each one asked for a keyframe.
+    /// Frames the decoder did not take in time; each one asked for a keyframe
+    /// unless the gate is concealing.
     pub dropped: u64,
     /// The last receiver's own tally: packets per path, complete, missing,
     /// duplicates, repaired — as a JSON object, or null while it runs.
@@ -61,8 +64,8 @@ pub struct Stats {
 impl Stats {
     pub fn to_json(&self) -> String {
         let mut out = format!(
-            "{{\"sessions\":{},\"delivered\":{},\"gated\":{},\"failed\":{},\"dropped\":{},\"worker\":{},\"notes\":[",
-            self.sessions, self.delivered, self.gated, self.failed, self.dropped, self.worker.as_deref().unwrap_or("null")
+            "{{\"sessions\":{},\"delivered\":{},\"gated\":{},\"concealed\":{},\"failed\":{},\"dropped\":{},\"worker\":{},\"notes\":[",
+            self.sessions, self.delivered, self.gated, self.concealed, self.failed, self.dropped, self.worker.as_deref().unwrap_or("null")
         );
         let notes: Vec<String> = self
             .notes
@@ -254,12 +257,14 @@ impl Worker {
     ) -> io::Result<Worker> {
         let media_key = pairing::mac(&config.secret, b"media", &epoch);
         let secret = pairing::transport_secret(&media_key);
-        let decrypt =
+        let mut decrypt =
             Decrypt::new(&media_key).map_err(|_| invalid("ring rejected the media key"))?;
+        decrypt.set_conceal(crate::conceal());
         let socket = UdpSocket::bind(config.local)?;
         // A large IDR may be several hundred datagrams (the worker's 2 MiB).
         socket2::SockRef::from(&socket).set_recv_buffer_size(2 * 1024 * 1024)?;
         let path = Path::new(socket, peer, &secret, 0, false)?;
+        path.set_conceal(crate::conceal());
         // No encoder supervisor reads this receiver's keyframe request.
         path.set_output(Box::new(io::sink()));
         let (tx, rx) = sync_channel::<Frame>(QUEUE);
@@ -283,7 +288,7 @@ impl Worker {
                         gated: 0,
                         failed: 0,
                         dropped: 0,
-                        published: [0; 4],
+                        published: [0; 5],
                         seen: 0,
                     };
                     let path = Arc::clone(&sink.path);
@@ -346,7 +351,7 @@ struct RecordSink {
     failed: u64,
     dropped: u64,
     /// What the shared tally already holds of each counter.
-    published: [u64; 4],
+    published: [u64; 5],
     seen: u64,
 }
 
@@ -357,14 +362,16 @@ impl RecordSink {
         let now = [
             self.delivered,
             self.gated + self.decrypt.gated,
+            self.decrypt.concealed,
             self.failed + self.decrypt.failed,
             self.dropped,
         ];
         let mut tally = self.shared.stats.lock().unwrap();
         tally.delivered += now[0] - self.published[0];
         tally.gated += now[1] - self.published[1];
-        tally.failed += now[2] - self.published[2];
-        tally.dropped += now[3] - self.published[3];
+        tally.concealed += now[2] - self.published[2];
+        tally.failed += now[3] - self.published[3];
+        tally.dropped += now[4] - self.published[4];
         self.published = now;
     }
 }
@@ -396,9 +403,13 @@ impl Write for RecordSink {
             if let Some(held) = self.decrypt.hold(&frame) {
                 self.path.set_hold(held);
             }
+            // Under conceal the decoder papers over a frame it did not take
+            // like any other gap; a keyframe for it is not worth its airtime.
             if send_before(&self.tx, frame, Instant::now() + HANDOFF).is_err() {
                 self.dropped += 1;
-                self.path.refresh();
+                if !crate::conceal() {
+                    self.path.refresh();
+                }
             } else {
                 self.delivered += 1;
             }
@@ -486,7 +497,7 @@ mod tests {
             gated: 0,
             failed: 0,
             dropped: 0,
-            published: [0; 4],
+            published: [0; 5],
             seen: 0,
         };
         let mut stream = Vec::new();

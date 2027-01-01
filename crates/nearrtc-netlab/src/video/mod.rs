@@ -33,6 +33,9 @@ pub struct Lab {
     pub(crate) one_id: bool,
     pub(crate) parallel: bool,
     pub(crate) check_delay: usize,
+    /// The conceal policy for a managed receiver (`Path::set_conceal` is the
+    /// in-process way): `NEARRTC_LAB_CONCEAL=1`.
+    pub conceal: bool,
 }
 static LAB: std::sync::OnceLock<Lab> = std::sync::OnceLock::new();
 pub fn lab() -> &'static Lab {
@@ -47,10 +50,11 @@ pub fn lab() -> &'static Lab {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(8)
                 .clamp(5, 8),
+            conceal: flag("NEARRTC_LAB_CONCEAL"),
         };
         eprintln!(
-            "lab predict={} one_id={} parallel={} check_delay={}",
-            lab.predict, lab.one_id, lab.parallel, lab.check_delay
+            "lab predict={} one_id={} parallel={} check_delay={} conceal={}",
+            lab.predict, lab.one_id, lab.parallel, lab.check_delay, lab.conceal
         );
         lab
     })

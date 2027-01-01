@@ -16,3 +16,17 @@ mod record;
 mod supervisor;
 
 pub use supervisor::{Config, Status, Viewer};
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Whether the record gate lets records past a gap through to the decoder
+/// (`record::Decrypt`); set by the platform before `start`.
+static CONCEAL: AtomicBool = AtomicBool::new(false);
+
+pub fn set_conceal(on: bool) {
+    CONCEAL.store(on, Ordering::Release);
+}
+
+pub fn conceal() -> bool {
+    CONCEAL.load(Ordering::Acquire)
+}

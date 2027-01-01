@@ -111,6 +111,7 @@ public final class MainActivity extends Activity implements android.view.Surface
             main.post(refresh);
             return;
         }
+        Transport.setConceal(config.conceal);
         if (Transport.start(config.pairKey, config.directory, config.local)) {
             transportStarted = true;
         } else {

@@ -116,6 +116,13 @@ pub extern "C" fn nearrtc_probe_start(
     }
 }
 
+/// `nearrtc_probe_set_conceal(on)`: records past a gap go on to the decoder
+/// instead of waiting for the keyframe; call before `nearrtc_probe_start`.
+#[no_mangle]
+pub extern "C" fn nearrtc_probe_set_conceal(on: i32) {
+    crate::set_conceal(on != 0);
+}
+
 /// `nearrtc_probe_poll(buffer, capacity, timeout_ms)`: copies the next frame
 /// (`index u32 ‖ flags u8 ‖ access unit`) into `buffer` and returns its
 /// length; 0 on timeout or a session change, -1 without a viewer, -2 when

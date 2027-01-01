@@ -67,6 +67,12 @@ final class Config {
     // (Android 12+, MediaFormat.KEY_OUTPUT_REORDER_DEPTH); 0 for none, -1 to
     // leave the decoder's own.
     final int reorderDepth;
+    // Records past a gap go on to the decoder, which papers over the missing
+    // picture until the keyframe asked for arrives, and a missing record is
+    // given up after 120 ms instead of the replay budget. Off, every record
+    // after a gap waits for the next keyframe: under steady loss a freeze
+    // each time.
+    final boolean conceal;
 
     private Config(byte[] pairKey, Properties p) throws IOException {
         this.pairKey = pairKey;
@@ -83,6 +89,7 @@ final class Config {
         nudge = Boolean.parseBoolean(p.getProperty("nudge", "false"));
         codecName = p.getProperty("codec", "");
         reorderDepth = Integer.parseInt(p.getProperty("reorder", "-1"));
+        conceal = Boolean.parseBoolean(p.getProperty("conceal", "false"));
         spsVui = Boolean.parseBoolean(p.getProperty("spsvui", "false"));
         hud = !"false".equals(p.getProperty("hud"));
         play = p.getProperty("play", "");

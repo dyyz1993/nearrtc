@@ -9,6 +9,10 @@
 /// (`nearrtc_probe_status` says which). `pair_key_hex`: 64 hex characters.
 int32_t nearrtc_probe_start(const char *pair_key_hex, const char *directory, const char *local);
 
+/// Records past a gap go on to the decoder instead of waiting for the
+/// keyframe, and a missing record is given up after 120 ms; before `start`.
+void nearrtc_probe_set_conceal(int32_t on);
+
 /// Copies the next frame (`index u32 ‖ flags u8 ‖ access unit`) into `buffer`
 /// and returns its length; 0 on timeout or a session change, -1 without a
 /// viewer, -2 when the buffer is too small.
