@@ -107,7 +107,14 @@ final class DecoderLoop implements Runnable {
     }
 
     // Synchronous: this thread takes frames from the transport, hands them to
-    // the decoder and picks up what it finished (drain).
+    // the decoder and picks up what it finished (drain). A frame already
+    // waiting at the transport goes in before the thread sits down to wait
+    // for output: a decoder that lets go of a frame only once the next one is
+    // in must not be kept waiting for it (with the host's duplicates, two
+    // frames a picture, the wait cost a frame per pair and the queue grew).
+    private byte[] waiting;
+    private long waitingAt;
+
     private void decode() throws IOException {
         open();
         renderedStamps();
@@ -115,26 +122,33 @@ final class DecoderLoop implements Runnable {
         int sessions = -1;
         try {
             while (running) {
-                byte[] frame = Transport.poll(250);
-                if (frame == null) {
-                    // A new session brings a new decoder chain: start it clean.
-                    int now = sessions();
-                    if (sessions >= 0 && now != sessions) {
-                        codec.flush();
-                        Log.i(TAG, "session " + now + ": decoder flushed");
+                if (waiting == null) {
+                    waiting = Transport.poll(250);
+                    waitingAt = System.nanoTime();
+                    if (waiting == null) {
+                        // A new session brings a new decoder chain: start it clean.
+                        int now = sessions();
+                        if (sessions >= 0 && now != sessions) {
+                            codec.flush();
+                            Log.i(TAG, "session " + now + ": decoder flushed");
+                        }
+                        sessions = now;
+                        drain();
+                        continue;
                     }
-                    sessions = now;
-                    drain();
-                    continue;
                 }
-                long leftTransport = System.nanoTime();
                 int input = codec.dequeueInputBuffer(100_000);
                 if (input < 0) {
                     drain();
                     continue;
                 }
-                feed(input, frame, leftTransport);
-                drain();
+                feed(input, waiting, waitingAt);
+                waiting = null;
+                waiting = Transport.poll(0);
+                waitingAt = System.nanoTime();
+                if (waiting == null) {
+                    drain();
+                }
             }
         } finally {
             close();
@@ -383,20 +397,28 @@ final class DecoderLoop implements Runnable {
 
     // The plain configuration, with the standard low-latency switch when asked
     // for and the Android has it (11+); a decoder that refuses the switch is
-    // configured without it.
+    // configured without it. Android 12+ also takes a reorder depth: how many
+    // frames the decoder may hold back to put them in order (0 for none).
     private void configurePlain() {
         MediaFormat format = MediaFormat.createVideoFormat("video/avc", config.width, config.height);
         boolean key = config.lowLatencyKey && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R;
         if (key) {
             format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
         }
+        boolean depth = config.reorderDepth >= 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+        if (depth) {
+            format.setInteger(MediaFormat.KEY_OUTPUT_REORDER_DEPTH, config.reorderDepth);
+        }
         try {
             codec.configure(format, view.getHolder().getSurface(), null, 0);
             if (key) {
                 Log.i(TAG, "decoder asked for KEY_LOW_LATENCY");
             }
+            if (depth) {
+                Log.i(TAG, "decoder asked for a reorder depth of " + config.reorderDepth);
+            }
         } catch (IllegalArgumentException | IllegalStateException refused) {
-            if (!key) {
+            if (!key && !depth) {
                 throw refused;
             }
             Log.i(TAG, "decoder refused KEY_LOW_LATENCY: " + refused);

@@ -63,6 +63,10 @@ final class Config {
     final boolean nudge;
     // A decoder by name (MediaCodecList), empty for the default AVC one.
     final String codecName;
+    // How many frames the decoder may hold back to put them in order
+    // (Android 12+, MediaFormat.KEY_OUTPUT_REORDER_DEPTH); 0 for none, -1 to
+    // leave the decoder's own.
+    final int reorderDepth;
 
     private Config(byte[] pairKey, Properties p) throws IOException {
         this.pairKey = pairKey;
@@ -78,6 +82,7 @@ final class Config {
         asyncDecode = Boolean.parseBoolean(p.getProperty("async", "false"));
         nudge = Boolean.parseBoolean(p.getProperty("nudge", "false"));
         codecName = p.getProperty("codec", "");
+        reorderDepth = Integer.parseInt(p.getProperty("reorder", "-1"));
         spsVui = Boolean.parseBoolean(p.getProperty("spsvui", "false"));
         hud = !"false".equals(p.getProperty("hud"));
         play = p.getProperty("play", "");
