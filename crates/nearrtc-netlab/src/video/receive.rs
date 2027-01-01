@@ -546,7 +546,7 @@ mod tests {
         };
         let mut out = Vec::new();
         // Record 1 never came, 2 is half here, 3 is whole, 4 never came, 5 is whole.
-        for (id, size) in [(2, CHUNK + 1), (3, 1), (5, 1)] {
+        for (id, size) in [(0, 1), (2, CHUNK + 1), (3, 1), (5, 1)] {
             r.ingest(&packet(id, size, 0), 10, &mut out).unwrap();
         }
         assert_eq!(
