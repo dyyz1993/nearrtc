@@ -359,7 +359,10 @@ impl Worker {
                 let halt = Arc::clone(&halt);
                 let shared = Arc::clone(shared);
                 move || {
-                    let mut events = Halt(halt);
+                    let mut events = Halt {
+                        halt: Arc::clone(&halt),
+                        shared: Arc::clone(&shared),
+                    };
                     let mut sink = RecordSink {
                         pending: Vec::new(),
                         decrypt,
@@ -410,12 +413,20 @@ fn send_before(
     }
 }
 
-struct Halt(Arc<AtomicBool>);
+/// The receiver's events: its notes go into the tally with the time, so a
+/// viewer's first seconds (asks, re-asks, give-ups, repairs) read off the
+/// stats lines; the desktop worker prints the same notes.
+struct Halt {
+    halt: Arc<AtomicBool>,
+    shared: Arc<Shared>,
+}
 
 impl Events for Halt {
-    fn note(&mut self, _message: &str) {}
+    fn note(&mut self, message: &str) {
+        self.shared.note(format!("rx {message}"));
+    }
     fn halt(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.halt.load(Ordering::Acquire)
     }
 }
 

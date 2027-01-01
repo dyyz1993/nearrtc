@@ -357,6 +357,8 @@ pub fn receive<W: Write>(
         packets[index] += 1;
         let before = state.repaired;
         let skipped = state.next - state.completed;
+        // The record at the head before this packet, for the give-up note.
+        let head = state.next;
         state.motion = sockets[index].motion_replay();
         state.delayed = sockets[index].delayed();
         let (hold, conceal) = sockets[index].waits();
@@ -388,6 +390,16 @@ pub fn receive<W: Write>(
                 _ => true,
             };
             if due {
+                let again = match state.last_ask {
+                    Some((id, _)) if id == start => {
+                        if progressed.is_some() {
+                            " rest"
+                        } else {
+                            " again"
+                        }
+                    }
+                    _ => "",
+                };
                 let sent = if progressed.is_some() {
                     sockets[index].request_replay_after_progress(start, mask, fragments)
                 } else {
@@ -396,6 +408,7 @@ pub fn receive<W: Write>(
                 if sent {
                     state.asked(start, now);
                     state.last_ask = Some((start, now));
+                    events.note(&format!("ask={start}{again}"));
                 }
             }
             if lab().parallel {
@@ -408,11 +421,14 @@ pub fn receive<W: Write>(
         }
         // A lost fragment need not silence the socket. Signal a broken
         // reference chain even while later delta frames keep arriving.
-        if state.next - state.completed > skipped && now >= next_refresh {
-            sockets[index].refresh();
-            next_refresh = now
-                + (sockets[index].srtt() + Duration::from_millis(150))
-                    .max(Duration::from_millis(250));
+        if state.next - state.completed > skipped {
+            events.note(&format!("gaveup={head}"));
+            if now >= next_refresh {
+                sockets[index].refresh();
+                next_refresh = now
+                    + (sockets[index].srtt() + Duration::from_millis(150))
+                        .max(Duration::from_millis(250));
+            }
         }
         if state.repaired > before {
             events.note(&format!("repaired={}", state.repaired - before));

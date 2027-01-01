@@ -373,10 +373,18 @@ impl Path {
 
     /// How long the viewer waits for a repair before it asks again for the
     /// same hole that has shown no progress: a round trip and the sender's
-    /// reaction, never under the shipped spacing. A hole whose repair partly
+    /// reaction, never under the shipped spacing. Until a repair has been
+    /// timed the trip is assumed a long one: at the floor the first holes of
+    /// a session on a 240 ms path were asked twice over, the second request
+    /// leaving before the first repair could arrive, and every duplicate
+    /// repair was another 90-datagram burst. A hole whose repair partly
     /// arrived is asked again after [`replay::PROGRESS_GAP`] instead.
     pub(super) fn retry(&self) -> Duration {
-        (self.srtt() + Duration::from_millis(60))
+        let srtt = self.srtt();
+        if srtt.is_zero() {
+            return Duration::from_millis(300);
+        }
+        (srtt + Duration::from_millis(60))
             .clamp(Duration::from_millis(155), Duration::from_millis(600))
     }
 
@@ -385,7 +393,8 @@ impl Path {
     /// constants on a short round trip (the budget never shrinks below
     /// `replay::WAIT`); the budget grows to cover two retries and a repair's
     /// spread, the conceal wait is one and a half round trips. At the floor
-    /// spacing the budget is the shipped 550 ms to the millisecond.
+    /// spacing the budget is the shipped 550 ms to the millisecond; before any
+    /// round trip has been timed it is two of the assumed long retries.
     pub fn waits(&self) -> (Duration, Duration) {
         let hold = (self.retry() * 2 + Duration::from_millis(240))
             .max(replay::WAIT)
@@ -757,7 +766,13 @@ impl Path {
                         now,
                     );
                     if !records.is_empty() {
-                        eprintln!("replay={first} packets={}", records.len());
+                        // The time is since this path started, the session's
+                        // own clock: a viewer's first seconds are read off it.
+                        eprintln!(
+                            "replay={first} packets={} at_ms={}",
+                            records.len(),
+                            origin.elapsed().as_millis()
+                        );
                         for (n, packet) in records.iter().enumerate() {
                             // Three datagrams a millisecond (the stream itself is
                             // one): a repair goes out like a frame does, not as one
@@ -971,9 +986,15 @@ mod tests {
         let path = Path::new(socket, peer, &[3; 32], 0, false)?;
         let ms = Duration::from_millis;
         let shipped = (replay::WAIT, super::super::receive::CONCEAL_WAIT);
-        assert_eq!(path.waits(), shipped);
+        // No repair timed yet: the trip is assumed long, and the budget
+        // covers two of those retries (a 240 ms path asked each hole twice
+        // at join under the floor spacing, before its repair could arrive).
+        assert_eq!(path.retry(), ms(300));
+        assert_eq!(path.waits(), (ms(840), super::super::receive::CONCEAL_WAIT));
+        assert_eq!(replay::window(ms(840)), replay::WINDOW + 17);
         path.sample_rtt(ms(80));
         assert_eq!(path.srtt(), ms(80));
+        assert_eq!(path.retry(), ms(155));
         assert_eq!(path.waits(), shipped);
         assert_eq!(replay::window(shipped.0), replay::WINDOW);
         // An eighth of the way to each sample; an absurd one is ignored.
