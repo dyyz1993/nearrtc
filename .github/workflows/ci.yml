@@ -21,6 +21,13 @@ jobs:
         run: cargo test --manifest-path crates/Cargo.toml --workspace --locked
       - name: Build the video worker
         run: cargo build --manifest-path crates/Cargo.toml --locked --release --bin neartc-video
+      # The supervisor spawns this binary; a Mac that cannot build (swap rule)
+      # takes it from here.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neartc-video-windows-x86_64
+          path: crates/target/release/neartc-video.exe
+          if-no-files-found: error
   rust-macos-arm64:
     runs-on: macos-latest
     steps:
@@ -30,6 +37,11 @@ jobs:
         run: cargo test --manifest-path crates/Cargo.toml --workspace --locked
       - name: Build the video worker
         run: cargo build --manifest-path crates/Cargo.toml --locked --release --bin neartc-video
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neartc-video-macos-arm64
+          path: crates/target/release/neartc-video
+          if-no-files-found: error
   # The Android probe's JNI library, cross-compiled and kept as an artifact:
   # a Java-only APK build then needs no Rust toolchain (`apps/android/build.sh`
   # with LIB=). The runner's own NDK; the same two variables as build.sh.
