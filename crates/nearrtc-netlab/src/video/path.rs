@@ -521,9 +521,13 @@ impl Path {
                 && self.motion_replay()
                 && (!self.delayed() || super::lab().predict)
             {
+                // GAP, not 45 ms: a keyframe takes the encoder 25–40 ms and
+                // spreads over 30 more, and predicting through that silence
+                // sent the keyframe back whole — 120 datagrams, and the burst
+                // made the next silence.
                 if let Some(gap) = last_data
                     .map(|t| now.duration_since(t))
-                    .filter(|&dt| dt >= Duration::from_millis(45))
+                    .filter(|&dt| dt >= GAP)
                 {
                     let first = self.complete.load(Ordering::Acquire);
                     let request = self.requests.lock().unwrap().predict(first, gap, now);
@@ -634,9 +638,10 @@ impl Path {
                     if !records.is_empty() {
                         eprintln!("replay={first} packets={}", records.len());
                         for (n, packet) in records.iter().enumerate() {
-                            // Eight datagrams a millisecond: a repair goes out like
-                            // a frame does, not as one burst a Wi-Fi link drops whole.
-                            if n > 0 && n % 8 == 0 {
+                            // Three datagrams a millisecond (the stream itself is
+                            // one): a repair goes out like a frame does, not as one
+                            // burst a Wi-Fi link drops whole.
+                            if n > 0 && n % 3 == 0 {
                                 std::thread::sleep(Duration::from_millis(1));
                             }
                             let _ = self.write(MEDIA, packet, addr);
