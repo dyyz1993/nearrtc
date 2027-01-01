@@ -206,13 +206,14 @@ impl Receiver {
         Some((start, mask, fragments.unwrap_or(replay::Shards::MAX)))
     }
 
-    // A request went out for `id`: its answer times the round trip. A new
-    // request for the same hole restarts the clock; old holes retire.
+    // A request went out for `id`: its answer times the round trip. A re-ask
+    // keeps the first ask's clock — the repair that answers either one left
+    // after the first, and resetting made every long round trip read as the
+    // re-ask interval (240 ms read as 86). Old holes retire.
     fn asked(&mut self, id: u32, now: Instant) {
         self.probes
             .retain(|(_, at)| now.duration_since(*at) < Duration::from_secs(2));
-        if let Some(probe) = self.probes.iter_mut().find(|(n, _)| *n == id) {
-            probe.1 = now;
+        if self.probes.iter().any(|(n, _)| *n == id) {
             return;
         }
         if self.probes.len() == 16 {
@@ -614,11 +615,15 @@ mod tests {
         let mut r = Receiver::default();
         let t = Instant::now();
         r.asked(7, t);
-        // A re-ask restarts the clock; another record's shard is no answer.
+        // A re-ask keeps the first ask's clock; another record's shard is
+        // no answer.
         r.asked(7, t + Duration::from_millis(10));
         assert_eq!(r.answered(8), None);
-        assert_eq!(r.answered(7), Some(t + Duration::from_millis(10)));
+        assert_eq!(r.answered(7), Some(t));
         assert_eq!(r.answered(7), None);
+        // Once answered, a new hole in the same record starts a new clock.
+        r.asked(7, t + Duration::from_millis(40));
+        assert_eq!(r.answered(7), Some(t + Duration::from_millis(40)));
     }
 
     #[test]
