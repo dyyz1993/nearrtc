@@ -56,7 +56,7 @@ fn parse(text: Option<String>, what: &str) -> io::Result<SocketAddr> {
 fn secret(hex: Option<String>, what: &str) -> io::Result<[u8; 32]> {
     let hex =
         hex.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("missing {what}")))?;
-    (0..32)
+    let bytes = (0..32)
         .map(|i| u8::from_str_radix(hex.get(i * 2..i * 2 + 2).unwrap_or(""), 16))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| {
@@ -64,9 +64,8 @@ fn secret(hex: Option<String>, what: &str) -> io::Result<[u8; 32]> {
                 io::ErrorKind::InvalidInput,
                 format!("{what} must be 64 hex characters"),
             )
-        })?
-        .try_into()
-        .unwrap()
+        })?;
+    Ok(bytes.try_into().unwrap())
 }
 
 /// Copies `text` into `buffer` and returns its length; `TOO_SMALL` leaves
