@@ -369,7 +369,7 @@ impl RecordSink {
             self.failed + self.decrypt.failed,
             self.dropped,
         ];
-        let requests = self.path.requests();
+        let requests = self.path.asked();
         let mut tally = self.shared.stats.lock().unwrap();
         tally.requests = requests;
         tally.delivered += now[0] - self.published[0];
