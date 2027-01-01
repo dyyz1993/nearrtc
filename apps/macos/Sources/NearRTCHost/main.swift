@@ -11,6 +11,7 @@ import NearRTCWires
 //                [--source synthetic --height 1080 | --source video --video <file>] [--log-file <path>] [--probe-window never]
 //                [--shape 'delay=0,loss=1,rate=1000,queue=230'] [--arm quick|replay|latest]   (two-host runs)
 //                [--min-idr-ms 500]   forced IDRs no closer than this (the receiver asks often under loss)
+//                [--duplicate]   every picture encoded twice, half a frame apart: a decoder that emits a frame only once the next one is in emits it a frame interval sooner
 //                [--rate-limit-pct 150]   DataRateLimits: at most this share of the target bitrate per second (0 = off)
 //                [--diag-capture]   date every flip at the screen, the capture and the encoder (--capture-lag every second)
 //                [--capture-watchdog]   rebuild the capture stream when its frames run > 400 ms behind the screen
@@ -104,6 +105,8 @@ final class HostDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             }
         }
         encoder.captureWatchdog = options.flags.contains("capture-watchdog")
+        // Each picture twice, half a frame apart: for a decoder that holds a frame until the next one is in.
+        encoder.duplicateFrames = options.flags.contains("duplicate")
         do {
             var extra: [String] = []
             if let shape = options.string("shape") { extra += ["--shape", shape] }

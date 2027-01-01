@@ -27,6 +27,9 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     private(set) var maxUnit = 0
     private(set) var keyBytes = 0
     private var lastKeyframeAt = -1.0
+    /// Every picture goes to the encoder twice, the second half a frame later (see `submit`).
+    var duplicateFrames = false
+    private var fps = 0
     private(set) var width = 0
     private(set) var height = 0
     private(set) var hardware = false
@@ -242,6 +245,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     private func prepare(width: Int, height: Int, fps: Int, kbps: Int) throws {
         self.width = width
         self.height = height
+        self.fps = fps
         var session: VTCompressionSession?
         let attributes = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA] as CFDictionary
         let status = VTCompressionSessionCreate(
@@ -313,11 +317,15 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     // MARK: frames
 
     /// One BGRA frame in, one access unit out through `onFrame` (encode queue).
+    /// With `duplicateFrames` the same picture goes in again half a frame
+    /// later: nearly free to encode (every block is skipped), and a decoder
+    /// that only emits a frame once the next one is in — Qualcomm's does,
+    /// whatever its switches say — emits the real one a frame interval sooner.
     func submit(_ pixelBuffer: CVPixelBuffer, time: CMTime) {
         guard let session else { return }
         // Never let the encoder queue grow: if two frames are still being
         // encoded, this one is already stale for a live desktop.
-        guard pending < 2 else {
+        guard pending < (duplicateFrames ? 4 : 2) else {
             skipped += 1
             return
         }
@@ -334,6 +342,13 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
             forceKeyframe = false
             lastKeyframeAt = now
         }
+        encode(session, pixelBuffer, time: time, key: key, now: now)
+        if duplicateFrames {
+            encode(session, pixelBuffer, time: time + CMTime(value: 1, timescale: CMTimeScale(max(1, fps * 2))), key: false, now: now)
+        }
+    }
+
+    private func encode(_ session: VTCompressionSession, _ pixelBuffer: CVPixelBuffer, time: CMTime, key: Bool, now: Double) {
         pending += 1
         sequence += 1
         let number = sequence
