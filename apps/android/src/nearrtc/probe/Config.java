@@ -12,7 +12,7 @@ import java.util.Properties;
 // Everything the app needs comes from its private files directory, pushed
 // with `adb shell run-as nearrtc.probe`, never from a command line:
 // `probe.properties` (directory, local, input, width, height, probe,
-// lowlatency, drainwait, spsvui, hud) and `pair.key` (the 32-byte lab pair key, raw or 64 hex characters).
+// lowlatency, drainwait, spsvui, hud, play) and `pair.key` (the 32-byte lab pair key, raw or 64 hex characters).
 final class Config {
     final byte[] pairKey;
     final String directory;
@@ -35,6 +35,10 @@ final class Config {
     // Show the numbers over the picture; a benchmark that records the
     // screen wants the picture alone.
     final boolean hud;
+    // A video file in the files directory for the platform player to show
+    // instead of the stream: the same screen at its best, to tell what a
+    // recorder catches from what the stream delivers.
+    final String play;
 
     private Config(byte[] pairKey, Properties p) throws IOException {
         this.pairKey = pairKey;
@@ -48,6 +52,7 @@ final class Config {
         drainWaitMs = Integer.parseInt(p.getProperty("drainwait", "0"));
         spsVui = Boolean.parseBoolean(p.getProperty("spsvui", "false"));
         hud = !"false".equals(p.getProperty("hud"));
+        play = p.getProperty("play", "");
     }
 
     static Config load(Path files) throws IOException {

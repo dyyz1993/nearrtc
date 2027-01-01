@@ -88,7 +88,7 @@ final class DecoderLoop implements Runnable {
             // codec's complaint about that is not a failure.
             if (running) {
                 error = String.valueOf(failure);
-                Log.e(TAG, "decoder failed: " + error);
+                Log.e(TAG, "decoder failed: " + error, failure);
             } else {
                 Log.i(TAG, "decoder stopped: " + failure);
             }

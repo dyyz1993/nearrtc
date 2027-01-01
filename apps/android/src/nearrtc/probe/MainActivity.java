@@ -27,7 +27,9 @@ public final class MainActivity extends Activity implements android.view.Surface
     private Probe probe;
     private DecoderLoop decoder;
     private Thread decoderThread;
+    private android.media.MediaPlayer player;
     private boolean transportStarted;
+    private long lastLogged;
     private final Runnable refresh = this::refresh;
 
     // The surface keeps the video's aspect ratio, so one scale maps video
@@ -56,10 +58,13 @@ public final class MainActivity extends Activity implements android.view.Surface
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        // MIUI 11 on the Redmi Note 7 leaves the manifest's landscape alone;
-        // asking from here turns the picture. Either way the probe reads the
-        // surface's own buffer, so the numbers do not depend on it.
-        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        // The manifest leaves the orientation to the user's setting: on the
+        // Redmi Note 7 (MIUI 11) a landscape request keeps the display upright
+        // and shrinks the window to a 16:9 box in the middle of the screen
+        // (mFrame [0,921][1080,1526]), where no layout can put the picture
+        // where a benchmark's analyzer looks. Unforced, the window is the whole
+        // screen. The probe reads the surface's own buffer either way, so its
+        // numbers do not depend on it.
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -84,8 +89,20 @@ public final class MainActivity extends Activity implements android.view.Surface
         surface.videoHeight = config.height;
         if (!config.hud) {
             hud.setVisibility(View.GONE);
+            // With the numbers hidden (a benchmark records the screen), the
+            // picture sits at the window's top edge, screen wide: the analyzer
+            // looks for the stream's barcode band in the top quarter of the
+            // recording.
+            int w = getResources().getDisplayMetrics().widthPixels;
+            int h = w * config.height / config.width;
+            surface.setLayoutParams(new FrameLayout.LayoutParams(w, h, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         }
         // Pairing runs from here on; frames arrive once the host registers.
+        // A local playback pairs with nothing.
+        if (!config.play.isEmpty()) {
+            main.post(refresh);
+            return;
+        }
         if (Transport.start(config.pairKey, config.directory, config.local)) {
             transportStarted = true;
         } else {
@@ -113,10 +130,27 @@ public final class MainActivity extends Activity implements android.view.Surface
     }
 
     private void startDecoding() {
-        if (decoder != null) {
+        if (decoder != null || player != null) {
             return;
         }
         if (config == null) {
+            return;
+        }
+        if (!config.play.isEmpty()) {
+            // The platform player on a file: the screen at its best, looped.
+            android.media.MediaPlayer started = new android.media.MediaPlayer();
+            try {
+                started.setDataSource(new java.io.File(getFilesDir(), config.play).getAbsolutePath());
+                started.setDisplay(surface.getHolder());
+                started.setLooping(true);
+                started.prepare();
+                started.start();
+                player = started;
+                Log.i(TAG, "playing " + config.play + " into " + surface.getWidth() + "x" + surface.getHeight());
+            } catch (Exception failure) {
+                Log.e(TAG, "player: " + failure);
+                started.release();
+            }
             return;
         }
         if (config.probe > 0 && !config.input.isEmpty()) {
@@ -131,6 +165,10 @@ public final class MainActivity extends Activity implements android.view.Surface
     }
 
     private void stopDecoding() {
+        if (player != null) {
+            player.release();
+            player = null;
+        }
         if (decoder != null) {
             decoder.stop();
             decoder = null;
@@ -148,6 +186,13 @@ public final class MainActivity extends Activity implements android.view.Surface
 
     private void draw() {
         if (!config.hud) {
+            // Nothing on screen, but the same numbers in the log every two
+            // seconds, to tell what the decoder showed from what a recorder caught.
+            long now = System.currentTimeMillis();
+            if (now - lastLogged >= 2000) {
+                lastLogged = now;
+                Log.i(TAG, "viewer " + (decoder != null ? decoder.line() : player != null ? "playing " + player.getCurrentPosition() + " ms" : "-") + " " + Transport.stats());
+            }
             return;
         }
         StringBuilder text = new StringBuilder();
