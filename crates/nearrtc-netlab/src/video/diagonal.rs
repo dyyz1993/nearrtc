@@ -146,7 +146,7 @@ impl Decoder {
 mod tests {
     use super::*;
     use crate::video::{replay, send::delayed_packets, Receiver};
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     fn motion() -> Receiver {
         Receiver {

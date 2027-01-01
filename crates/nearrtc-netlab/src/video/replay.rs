@@ -13,6 +13,11 @@ const KEEP: usize = 256 * 1024;
 /// About a second at 60 fps.
 const HISTORY: usize = 64;
 const MAX_AGE: Duration = Duration::from_millis(950);
+/// A picture younger than this is probably still on its way. The viewer's
+/// predictor asks for four records after any 45 ms silence — the encoder
+/// takes that long over a keyframe — and those are records the sender has
+/// only just sent; re-sending them whole was a 60-datagram burst a keyframe.
+const IN_FLIGHT: Duration = Duration::from_millis(35);
 pub(super) const MASK: u8 = 0x1f;
 pub(super) const HINT: u8 = 0x80;
 /// The first hole's missing shards, one bit each; a shard past the map is
@@ -83,6 +88,9 @@ impl History {
             }
             if mask & (1 << offset) == 0 {
                 continue;
+            }
+            if now.duration_since(rec.at) < IN_FLIGHT {
+                break;
             }
             let small = rec.body.len() <= temporal::MAX;
             let stride = if small {
@@ -251,15 +259,20 @@ mod tests {
             history.store(i, &[7; 500], false, false, now);
         }
         assert_eq!(history.frames.len(), HISTORY);
-        assert!(history.take(1, 1, Shards::MAX, now).is_empty());
-        assert!(history.take(60, 0, Shards::MAX, now).is_empty());
-        assert!(history.take(60, 0x41, Shards::MAX, now).is_empty());
-        let replay = history.take(60, 0b10101, Shards::MAX, now);
+        let old = now + IN_FLIGHT + Duration::from_millis(1);
+        assert!(history.take(1, 1, Shards::MAX, old).is_empty());
+        assert!(history.take(60, 0, Shards::MAX, old).is_empty());
+        assert!(history.take(60, 0x41, Shards::MAX, old).is_empty());
+        // Too young to be lost: nothing goes back for a record just sent.
+        assert!(history.take(60, 0b10101, Shards::MAX, now).is_empty());
+        let replay = history.take(60, 0b10101, Shards::MAX, old);
         assert_eq!(
             replay.iter().map(|p| frame_id(p)).collect::<Vec<_>>(),
             vec![60, 62, 64]
         );
-        assert!(history.take(65, 1, Shards::MAX, now).is_empty());
+        assert!(history
+            .take(65, 1, Shards::MAX, now + Duration::from_millis(100))
+            .is_empty());
         assert!(history
             .take(65, 1, Shards::MAX, now + MAX_AGE + Duration::from_millis(1))
             .is_empty());
@@ -294,7 +307,7 @@ mod tests {
         h.store(500, &key, true, false, now);
         assert_eq!(h.frames.len(), 1);
         let lost = (1 << 40) | (1 << 41) | (1 << 77);
-        let packets = h.take(500, 1, lost, now);
+        let packets = h.take(500, 1, lost, now + Duration::from_millis(40));
         assert_eq!(packets.len(), 3);
         assert_eq!(frame_id(&packets[0]), 500);
         // The wire header's third field is the shard's index (BALANCED is a flag).
@@ -311,7 +324,7 @@ mod tests {
         // A shard past the map's 128 bits is asked for by implication.
         let wide = vec![9u8; CHUNK * 140];
         h.store(501, &wide, true, false, now);
-        let tail = h.take(501, 1, 1 << 5, now + Duration::from_millis(140));
+        let tail = h.take(501, 1, 1 << 5, now + Duration::from_millis(200));
         assert_eq!(tail.len(), 13);
         // What an 8 Mbps 60 fps picture is: 17 KB, kept like any other.
         h.store(502, &[8; 17 * 1024], false, false, now);
@@ -332,7 +345,7 @@ mod tests {
         let payload = vec![73; 1600];
         history.store(8, &payload, false, false, now);
         history.store(9, &[3; 54], false, false, now);
-        let all = history.take(8, 3, Shards::MAX, now);
+        let all = history.take(8, 3, Shards::MAX, now + Duration::from_millis(40));
         for (idx, p) in all.iter().enumerate() {
             if idx != 2 {
                 r.ingest(p, 100, &mut output).unwrap();
@@ -395,7 +408,7 @@ mod tests {
             expected.extend_from_slice(&(len as u32).to_be_bytes());
             expected.extend_from_slice(&body);
         }
-        let packets = h.take(1, HINT | 15, Shards::MAX, now);
+        let packets = h.take(1, HINT | 15, Shards::MAX, now + Duration::from_millis(40));
         assert!(packets.iter().map(|v| v.len() + 69).sum::<usize>() <= BUDGET);
         for lost in 0..packets.len() {
             let mut r = Receiver {
@@ -443,7 +456,7 @@ mod tests {
         let now = Instant::now();
         let mut h = History::default();
         h.store(10, &[3; 100], false, false, now);
-        let p = h.take(10, HINT | 15, Shards::MAX, now);
+        let p = h.take(10, HINT | 15, Shards::MAX, now + Duration::from_millis(40));
         assert_eq!(frame_id(&p[0]), 10);
         let mut req = Requests::default();
         assert!(!req.start(0, 1, now));
