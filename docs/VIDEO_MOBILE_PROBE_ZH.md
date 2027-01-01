@@ -4,7 +4,7 @@
 
 ## 1. 一句话
 
-**Mac 观看端用的那套 Rust 接收端现在原样跑进了手机进程**（安卓 JNI、iOS C 接口），解码上屏后跑和 Mac 一模一样的点击探针。**安卓真机（红米 Note 7，Android 10）实测：点击→上屏中位 104–106 ms、p95 125–128 ms、54 次点击漏 0（两场）**；拆开是「离开传输 38–42 ms + 解码 57–59 ms + 上屏采样 7 ms」。途中抓到并修掉两件事：① 我自己的探针 App 在这台不给渲染回执的手机上每帧傻等 50 ms，把数字做成了 2.6 秒；② **Mac 宿主（VideoToolbox）发出来的 H.264 流 SPS 里没有 VUI bitstream_restriction，安卓硬解按规范缓冲 4 帧（≈130 ms）**——监督进程在加密前现在会补上（Mac/Windows 宿主共用这条路），红米上实测 204 → 106 ms。**模拟器上的 75 ms 不是 iPhone 的性能**（§3）；苹果自家解码器不等这个缓冲，所以这个问题只在安卓端出现。
+**Mac 观看端用的那套 Rust 接收端现在原样跑进了手机进程**（安卓 JNI、iOS C 接口），解码上屏后跑和 Mac 一模一样的点击探针。**安卓真机（红米 Note 7，Android 10）实测：点击→上屏中位 104–106 ms、p95 125–128 ms、54 次点击漏 0（两场）**；拆开是「离开传输 38–42 ms + 解码 57–59 ms + 上屏采样 7 ms」。途中抓到并修掉两件事：① 我自己的探针 App 在这台不给渲染回执的手机上每帧傻等 50 ms，把数字做成了 2.6 秒；② **Mac 宿主（VideoToolbox）发出来的 H.264 流 SPS 里没有 VUI bitstream_restriction，安卓硬解按规范缓冲 4 帧（≈130 ms）**——监督进程在加密前现在会补上（Mac/Windows 宿主共用这条路），红米上实测 204 → 106 ms。**模拟器上的 75 ms 不是 iPhone 的性能**（§3）；苹果自家解码器不等这个缓冲，所以这个问题只在安卓端出现。**第三轮（§7）：华为平板上 30 fps 的真基线是 88.9 ms，换成 60 fps 就是 58.0 ms（p95 67.7），进 Mac 观看端的区间；剩下解码器扣的一帧（17 ms）开关和组件都拿不掉，下一步试宿主每帧编两次。** 照 TailRemote 作者的公开横评 rd-bench 跑的两张榜在 `VIDEO_RDBENCH_ZH.md`。
 
 ## 2. 做了什么
 
@@ -90,7 +90,36 @@
 4. 华为平板（EMUI 14，麒麟）同一包可以再量一组，看另一家安卓解码器是否同样吃这个 SPS 声明。
 5. 真机上的上屏时刻仍是 PixelCopy 完成时刻（设备不给渲染回执），比真实上屏晚一个刷新周期以内；要更准得换一台给回执的设备（Mi 8 待试）。
 
-## 7. 怎么跑
+## 7. 第三轮（2027-01-01 10:4x–11:2x）：点击延迟——换 60 fps 省 31 ms，解码器扣的那一帧拿不掉
+
+用户看完 §1 的 104–106 ms 说「这个不行吧，这个还是要优化」。这轮在**华为平板 DBY2-W00（Android 12，高通 `c2.qti` 解码器）**上跑点击探针（合成画面 1080p、Wi-Fi、0.7 s 一次点击、40 s、不录屏；期间 Nearo App 在后台占 30–45% CPU，所有配置同条件）。探针自己修了两处才拿到真数：平板的渲染回执用的是另一个时钟（差了 10 天），现在离 PixelCopy 超过 1 s 的回执一律不信、改用 PixelCopy 完成时刻；取解码结果的等待改成可配。
+
+**基线**：30 fps 合成源 **88.9 ms（p95 102.2，最小 66.0）** = 点击→离开传输 43.4 + 解码段 40.8 + 上屏 4.7。
+
+| 配置（60 fps 除非注明） | n | 中位 ms | p95 | 点击→离开传输 | 解码段 | 上屏 |
+|---|---:|---:|---:|---:|---:|---:|
+| 30 fps，原样 | 48 | 88.9 | 102.2 | 43.4 | 40.8 | 4.7 |
+| **60 fps，取帧等 45 ms** | 50 | **58.0** | **67.7** | 29.9 | 22.1 | 6.0 |
+| 30 fps，取帧等 45 / 100 ms | — | — | — | 37.8 / 49.7 | 41.6 / 39.6 | — |
+| 30 fps + `KEY_LOW_LATENCY` | — | — | — | 42.5 | 38.9 | — |
+| 60 fps + `KEY_LOW_LATENCY` | — | — | — | 31.1 | 22.9 | — |
+| 60 fps + 高通 vendor 低延迟键 | 53 | 59.2 | 83.0 | 32.8 | 21.9 | 4.5 |
+| 60 fps + 解码回调模式（`async`） | 4 | 62.1 | 63.1 | 34.5 | 22.6 | 5.0 |
+| 60 fps + 按名字选 `c2.qti.avc.decoder.low_latency` | 53 | 59.2 | 66.1 | 30.0 | 24.2 | 5.0 |
+| 同上，取帧等 15 ms | 27 | 59.2 | 65.7 | 32.0 | 22.2 | 5.0 |
+| 60 fps + `OMX.qcom.video.decoder.avc.low_latency` | 25 | 57.6 | 166.6 | 29.4 | 23.5 | 4.7 |
+| 60 fps + 软解 `c2.android.avc.decoder` | 29 | 2617 | 2925 | 2528（积压） | 83.9 | — |
+| 每帧后塞一个 AUD 分隔符（`nudge`） | 0 | 解码器一帧都不出 | — | — | — | — |
+| `low_latency` 组件 + vendor 键 | 0 | 一帧都不出 | — | — | — | — |
+
+读法：
+
+- **解码段 = 一个帧间隔 + 7 ms**：30 fps 时 41 ms，60 fps 时 22 ms。高通这颗解码器要等**下一帧送进去**才吐上一帧，和等它多久、开关怎么设无关——`KEY_LOW_LATENCY`、vendor 键、系统里单独装的 `.low_latency` 组件、回调模式，全都一样。AUD 分隔符它不出画；软解 1080p60 跟不上（落后 2.5 s）。
+- **60 fps 是这轮最大的收益**：88.9 → 58.0 ms（−31 ms），已经进 Mac 观看端 48–62 ms 的区间；不改一行业务代码，只是之前点击测试用的是 30 fps 合成源。
+- 剩下能动的只有「扣一帧」那 17 ms：下一步试宿主 `--duplicate`（每帧编两次隔半帧，第二次几乎不花码率，让解码器半帧后就有「下一帧」），要云编宿主再量。
+- 红米那 105 ms 是 30 fps + 开着录屏 + 骁龙 660 量出来的，换 60 fps 还没在红米上量（设备被占）。
+
+## 8. 怎么跑
 
 ```bash
 # Rust 库 + 手机端 crate（Linux / macOS 均可）
@@ -107,4 +136,6 @@ apps/ios/NearRTCProbe/build.sh apps/ios/NearRTCProbe/build sim
 OUT=/tmp/nearrtc-mobile/ios SECONDS=40 apps/ios/NearRTCProbe/run-sim.sh
 ```
 
-安卓探针的 `files/probe.properties`：`directory`、`local`、`input`、`width`、`height`、`probe`（点击间隔秒）、`lowlatency`（解码器低延迟开关，默认 false；红米上接受但无效）、`drainwait`（解码线程取帧等待毫秒，默认 0；15 省约 10 ms）、`spsvui`（App 侧补 SPS 声明，默认 false；发送端已补，留着做对照）。配对密钥只走文件（安卓 `files/pair.key`、iOS `Documents/probe.json`、宿主 `--key-file`、目录 `NEARRTC_PAIR_KEY`），不上命令行。
+安卓探针的 `files/probe.properties`：`directory`、`local`、`input`、`width`、`height`、`probe`（点击间隔秒）、`lowlatency`（解码器 vendor 低延迟键，默认 false）、`lowlatencykey`（Android 11+ 的 `KEY_LOW_LATENCY`，默认 false）、`codec`（按名字选解码器，空=默认 AVC）、`async`（解码器回调模式，默认 false）、`nudge`（每帧后塞 AUD，默认 false；高通上会不出画）、`drainwait`（解码线程取帧等待毫秒，默认 0）、`spsvui`（App 侧补 SPS 声明，默认 false；发送端已补）、`hud`（默认 true；录屏时 false，画面顶到屏幕最上，计数器每 2 s 进日志）、`play`（本地播放文件名，量录屏器门槛）、`pace` / `pacelag`（按流帧间隔排队上屏 / 刷新前多少毫秒交，默认 0 关；见 `VIDEO_RDBENCH_ZH.md`）。配对密钥只走文件（安卓 `files/pair.key`、iOS `Documents/probe.json`、宿主 `--key-file`、目录 `NEARRTC_PAIR_KEY`），不上命令行。
+
+点击延迟一场：`zsh ~/Project/temporary/nearrtc-mobile-local/lat-run.sh <name> <fps> <drainwait> <lowlatencykey> [pace] [pacelag] [nudge] [lowlatency] [async] [codec]`（设备空闲才起，自己起目录和合成宿主、等宿主的输入端口、收日志、打印 `LAT` 行：中位 / p95 / 三段）。
