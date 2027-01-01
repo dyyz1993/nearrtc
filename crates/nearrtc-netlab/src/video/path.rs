@@ -271,6 +271,8 @@ pub struct Path {
     /// The viewer's smoothed round trip in microseconds, from repair round
     /// trips (a request to the first shard it brings back); 0 until one.
     srtt: AtomicU32,
+    /// Set by `stop`: `run` leaves its loop within one read timeout.
+    halt: AtomicBool,
     sender: bool,
     index: u8,
 }
@@ -302,6 +304,7 @@ impl Path {
             command: Mutex::new(Box::new(io::stdout())),
             conceal: AtomicBool::new(false),
             srtt: AtomicU32::new(0),
+            halt: AtomicBool::new(false),
             sender,
             index,
         }))
@@ -309,6 +312,12 @@ impl Path {
 
     pub fn set_output(&self, out: Box<dyn Write + Send>) {
         *self.command.lock().unwrap() = out;
+    }
+
+    /// Ends `run` on this path's thread: a host app that embeds the sender
+    /// stops its paths instead of exiting the process.
+    pub fn stop(&self) {
+        self.halt.store(true, Ordering::Release);
     }
 
     pub fn set_conceal(&self, on: bool) {
@@ -576,6 +585,9 @@ impl Path {
         let mut quiet = false;
         let resumed_gap = if quick_sender { QUIET_PULSE + GAP } else { GAP };
         loop {
+            if self.halt.load(Ordering::Acquire) {
+                break;
+            }
             let now = Instant::now();
             // Once a bidirectional path falls silent, keep its NAT binding
             // alive with small probes instead of enqueuing obsolete video.
