@@ -970,16 +970,17 @@ mod tests {
         assert_eq!(path.waits(), shipped);
         assert_eq!(replay::window(shipped.0), replay::WINDOW);
         // An eighth of the way to each sample; an absurd one is ignored.
-        path.sample_rtt(ms(400));
-        assert_eq!(path.srtt(), ms(120));
+        path.sample_rtt(ms(144));
+        assert_eq!(path.srtt(), ms(88));
         path.sample_rtt(Duration::from_secs(5));
-        assert_eq!(path.srtt(), ms(120));
+        assert_eq!(path.srtt(), ms(88));
         // A repair answered only by its second attempt reads as two round
         // trips: left out, or every lost repair would push the waits out.
+        // Twice the estimate itself is still one trip, and counts.
         path.sample_rtt(ms(300));
-        assert_eq!(path.srtt(), ms(120));
-        path.sample_rtt(ms(200));
-        assert_eq!(path.srtt(), ms(130));
+        assert_eq!(path.srtt(), ms(88));
+        path.sample_rtt(ms(176));
+        assert_eq!(path.srtt(), ms(99));
         // A long trip: two retries and a keyframe's spread to hold, one and a
         // half round trips to conceal, and a window that covers the whole wait.
         path.srtt.store(400_000, Ordering::Relaxed);
