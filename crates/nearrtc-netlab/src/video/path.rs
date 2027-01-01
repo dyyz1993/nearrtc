@@ -533,11 +533,13 @@ impl Path {
                 let _ = self.write(WAKE, &[0; 16], self.target());
                 next_pulse = now + RETRY;
             }
-            if !self.sender
-                && !hinted
-                && self.motion_replay()
-                && (!self.delayed() || super::lab().predict)
-            {
+            // Opt-in on every arm (NEARRTC_LAB_PREDICT): a prediction has no
+            // evidence of loss, and a sender stalled by its own machine looks
+            // the same as a burst that took four pictures — it sent four whole
+            // records back each time (the Mac at load 300: 139 repairs of 50+
+            // datagrams). The hole request, which names shards, needs no
+            // prediction: it goes out when later records prove the hole.
+            if !self.sender && !hinted && self.motion_replay() && super::lab().predict {
                 // GAP, not 45 ms: a keyframe takes the encoder 25–40 ms and
                 // spreads over 30 more, and predicting through that silence
                 // sent the keyframe back whole — 120 datagrams, and the burst
