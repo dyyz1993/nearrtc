@@ -335,16 +335,23 @@ impl Path {
 
     // One repair round trip: the request, then the first shard it brought
     // back. The estimate moves an eighth of the way to each sample. A sample
-    // past twice the estimate is a repair whose first answer was lost whole
-    // (the second one answers): left out, or each lost repair would push the
-    // wait out and the next re-ask would be later still.
+    // past one and a half times the estimate is a repair whose first answer
+    // was lost whole and whose second one answers: two trips, so it counts
+    // as half (left in whole, each lost repair pushed the estimate out —
+    // 249 ms read as 486 over one run — and the next re-ask was later
+    // still). Past twice the estimate even halved it is something else,
+    // and is left out.
     pub fn sample_rtt(&self, sample: Duration) {
         let current = self.srtt();
-        if sample < Duration::from_millis(1)
-            || sample > Duration::from_secs(3)
-            || (current > Duration::ZERO && sample > current * 2)
-        {
+        if sample < Duration::from_millis(1) || sample > Duration::from_secs(3) {
             return;
+        }
+        let mut sample = sample;
+        if current > Duration::ZERO && sample > current * 3 / 2 {
+            sample /= 2;
+            if sample > current * 2 {
+                return;
+            }
         }
         let micros = sample.as_micros() as i64;
         let mut old = self.srtt.load(Ordering::Relaxed);
@@ -970,17 +977,17 @@ mod tests {
         assert_eq!(path.waits(), shipped);
         assert_eq!(replay::window(shipped.0), replay::WINDOW);
         // An eighth of the way to each sample; an absurd one is ignored.
-        path.sample_rtt(ms(144));
-        assert_eq!(path.srtt(), ms(88));
+        path.sample_rtt(ms(120));
+        assert_eq!(path.srtt(), ms(85));
         path.sample_rtt(Duration::from_secs(5));
-        assert_eq!(path.srtt(), ms(88));
+        assert_eq!(path.srtt(), ms(85));
         // A repair answered only by its second attempt reads as two round
-        // trips: left out, or every lost repair would push the waits out.
-        // Twice the estimate itself is still one trip, and counts.
-        path.sample_rtt(ms(300));
-        assert_eq!(path.srtt(), ms(88));
-        path.sample_rtt(ms(176));
-        assert_eq!(path.srtt(), ms(99));
+        // trips and counts as one: 282 ms is 141, an eighth of the way on.
+        path.sample_rtt(ms(282));
+        assert_eq!(path.srtt(), ms(92));
+        // More than twice the estimate even halved is not a round trip.
+        path.sample_rtt(ms(400));
+        assert_eq!(path.srtt(), ms(92));
         // A long trip: two retries and a keyframe's spread to hold, one and a
         // half round trips to conceal, and a window that covers the whole wait.
         path.srtt.store(400_000, Ordering::Relaxed);
