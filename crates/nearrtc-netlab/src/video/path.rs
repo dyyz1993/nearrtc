@@ -377,9 +377,10 @@ impl Path {
     /// policy, and the conceal policy's short wait. Both are the shipped
     /// constants on a short round trip (the budget never shrinks below
     /// `replay::WAIT`); the budget grows to cover two retries and a repair's
-    /// spread, the conceal wait is one and a half round trips.
+    /// spread, the conceal wait is one and a half round trips. At the floor
+    /// spacing the budget is the shipped 550 ms to the millisecond.
     pub fn waits(&self) -> (Duration, Duration) {
-        let hold = (self.retry() * 2 + Duration::from_millis(250))
+        let hold = (self.retry() * 2 + Duration::from_millis(240))
             .max(replay::WAIT)
             .min(Duration::from_millis(1000));
         (
@@ -987,8 +988,8 @@ mod tests {
         assert_eq!(replay::window(hold), replay::WINDOW_MAX);
         path.srtt.store(250_000, Ordering::Relaxed);
         let (hold, _) = path.waits();
-        assert_eq!(hold, ms(870));
-        assert_eq!(replay::window(hold), replay::WINDOW + 19);
+        assert_eq!(hold, ms(860));
+        assert_eq!(replay::window(hold), replay::WINDOW + 18);
         Ok(())
     }
 
