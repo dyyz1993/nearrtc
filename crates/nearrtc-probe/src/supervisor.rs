@@ -55,6 +55,9 @@ pub struct Stats {
     /// Frames the decoder did not take in time; each one asked for a keyframe
     /// unless the gate is concealing.
     pub dropped: u64,
+    /// Replay requests the receiver sent: a hole in one record, holes in
+    /// several, a prediction.
+    pub requests: [u64; 3],
     /// The last receiver's own tally: packets per path, complete, missing,
     /// duplicates, repaired — as a JSON object, or null while it runs.
     pub worker: Option<String>,
@@ -64,8 +67,8 @@ pub struct Stats {
 impl Stats {
     pub fn to_json(&self) -> String {
         let mut out = format!(
-            "{{\"sessions\":{},\"delivered\":{},\"gated\":{},\"concealed\":{},\"failed\":{},\"dropped\":{},\"worker\":{},\"notes\":[",
-            self.sessions, self.delivered, self.gated, self.concealed, self.failed, self.dropped, self.worker.as_deref().unwrap_or("null")
+            "{{\"sessions\":{},\"delivered\":{},\"gated\":{},\"concealed\":{},\"failed\":{},\"dropped\":{},\"requests\":[{},{},{}],\"worker\":{},\"notes\":[",
+            self.sessions, self.delivered, self.gated, self.concealed, self.failed, self.dropped, self.requests[0], self.requests[1], self.requests[2], self.worker.as_deref().unwrap_or("null")
         );
         let notes: Vec<String> = self
             .notes
@@ -366,7 +369,9 @@ impl RecordSink {
             self.failed + self.decrypt.failed,
             self.dropped,
         ];
+        let requests = self.path.requests();
         let mut tally = self.shared.stats.lock().unwrap();
+        tally.requests = requests;
         tally.delivered += now[0] - self.published[0];
         tally.gated += now[1] - self.published[1];
         tally.concealed += now[2] - self.published[2];
@@ -467,7 +472,7 @@ mod tests {
         };
         assert_eq!(
             stats.to_json(),
-            "{\"sessions\":0,\"delivered\":0,\"gated\":0,\"concealed\":0,\"failed\":0,\"dropped\":0,\"worker\":null,\"notes\":[\"a \\\"b\\\" \\\\\"]}"
+            "{\"sessions\":0,\"delivered\":0,\"gated\":0,\"concealed\":0,\"failed\":0,\"dropped\":0,\"requests\":[0,0,0],\"worker\":null,\"notes\":[\"a \\\"b\\\" \\\\\"]}"
         );
     }
 

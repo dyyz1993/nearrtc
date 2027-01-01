@@ -255,6 +255,8 @@ pub struct Path {
     next: AtomicU64,
     disconnected: AtomicBool,
     refreshes: AtomicU64,
+    /// Replay requests sent: a hole in one record, holes in several, a prediction.
+    requests: [AtomicU64; 3],
     held: AtomicU32,
     /// kbit/s the receiver last saw a packet train arrive at; 0 until one
     /// qualifies. Zero samples (tiny or sub-millisecond trains) keep the last.
@@ -291,6 +293,7 @@ impl Path {
             next: AtomicU64::new(1),
             disconnected: AtomicBool::new(false),
             refreshes: AtomicU64::new(0),
+            requests: std::array::from_fn(|_| AtomicU64::new(0)),
             held: AtomicU32::new(u32::MAX),
             link: AtomicU32::new(0),
             command: Mutex::new(Box::new(io::stdout())),
@@ -399,6 +402,14 @@ impl Path {
         data[4] = flags;
         data[5..].copy_from_slice(&fragments.to_be_bytes());
         eprintln!("nack={first} mask={flags} shards={fragments}");
+        let kind = if flags & replay::HINT != 0 {
+            2
+        } else if (flags & replay::MASK).count_ones() > 1 {
+            1
+        } else {
+            0
+        };
+        self.requests[kind].fetch_add(1, Ordering::Relaxed);
         let _ = self.write(NACK, &data, self.target());
     }
 
@@ -424,6 +435,12 @@ impl Path {
 
     pub fn refreshes(&self) -> u64 {
         self.refreshes.load(Ordering::Relaxed)
+    }
+
+    /// Replay requests sent so far: one for a hole in a single record, ones
+    /// for holes in several records at once, twos for predictions.
+    pub fn requests(&self) -> [u64; 3] {
+        std::array::from_fn(|i| self.requests[i].load(Ordering::Relaxed))
     }
 
     pub fn offline(&self) -> bool {
