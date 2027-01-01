@@ -45,6 +45,8 @@ jobs:
           NDK=${ANDROID_NDK_LATEST_HOME:?no NDK on the runner}
           TC=$(ls -d "$NDK"/toolchains/llvm/prebuilt/* | tail -1)/bin
           export AR_aarch64_linux_android="$TC/llvm-ar"
+          # ring's C code is built by cc-rs, which looks for the target's clang by name.
+          export CC_aarch64_linux_android="$TC/aarch64-linux-android24-clang"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TC/aarch64-linux-android24-clang"
           cd crates && cargo build --release --target aarch64-linux-android --features android -p nearrtc-probe --locked
       - uses: actions/upload-artifact@v4
