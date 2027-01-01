@@ -341,24 +341,24 @@ mod tests {
             Some(1 << 31 | 1 << 30 | 1)
         );
     }
-}
 
-#[test]
-fn a_sealed_record_opens_with_the_same_key_and_its_wire_number() {
-    let mut seal = Seal::new(&key(), REPLAY).unwrap();
-    let mut decrypt = Decrypt::new(&key()).unwrap();
-    let record = seal.seal(7, 7, KEYFRAME, &[9u8; 300]).unwrap();
-    assert_eq!(record.len(), 12 + 5 + 300 + 16);
-    // What the receiver writes: `num ‖ size ‖ record`.
-    let mut wire = 7u32.to_be_bytes().to_vec();
-    wire.extend_from_slice(&(record.len() as u32).to_be_bytes());
-    wire.extend_from_slice(&record);
-    let frame = decrypt.open(&wire).unwrap().unwrap();
-    assert!(frame.keyframe);
-    assert_eq!((frame.index, frame.unit.len()), (7, 300));
-    assert_eq!(frame.flags, KEYFRAME | REPLAY);
-    // The same record under another wire number does not open.
-    let mut other = wire.clone();
-    other[..4].copy_from_slice(&8u32.to_be_bytes());
-    assert!(decrypt.open(&other).is_err());
+    #[test]
+    fn a_sealed_record_opens_with_the_same_key_and_its_wire_number() {
+        let mut seal = Seal::new(&key(), REPLAY).unwrap();
+        let mut decrypt = Decrypt::new(&key()).unwrap();
+        let record = seal.seal(7, 7, KEYFRAME, &[9u8; 300]).unwrap();
+        assert_eq!(record.len(), 12 + 5 + 300 + 16);
+        // What the receiver writes: `num ‖ size ‖ record`.
+        let mut wire = 7u32.to_be_bytes().to_vec();
+        wire.extend_from_slice(&(record.len() as u32).to_be_bytes());
+        wire.extend_from_slice(&record);
+        let frame = decrypt.open(&wire).unwrap().unwrap();
+        assert!(frame.keyframe);
+        assert_eq!((frame.index, frame.unit.len()), (7, 300));
+        assert_eq!(frame.flags, KEYFRAME | REPLAY);
+        // The same record under another wire number does not open.
+        let mut other = wire.clone();
+        other[..4].copy_from_slice(&8u32.to_be_bytes());
+        assert!(decrypt.open(&other).is_err());
+    }
 }
