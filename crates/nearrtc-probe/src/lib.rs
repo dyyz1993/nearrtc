@@ -15,7 +15,7 @@ pub mod pairing;
 mod record;
 mod supervisor;
 
-pub use supervisor::{Config, Status, Viewer};
+pub use supervisor::{Config, Direct, Status, Viewer};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

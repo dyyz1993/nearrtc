@@ -1,9 +1,11 @@
-//! The viewer's half of the record path (`resumption.py::consume`): open the
-//! receiver's record with the session's media key, let a frame through only
-//! when it is the expected one or a keyframe, and tell the sender what the
-//! viewer now holds.
+//! The record path: the sender's half of `resumption.py::send` for a host app
+//! that embeds the transport (`Seal`), and the viewer's half of
+//! `resumption.py::consume` (`Decrypt`): open the receiver's record with the
+//! session's media key, let a frame through only when it is the expected one
+//! or a keyframe, and tell the sender what the viewer now holds.
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use ring::error::Unspecified;
+use ring::rand::{SecureRandom, SystemRandom};
 
 pub const KEYFRAME: u8 = 1;
 pub const HOLD: u8 = 2;
@@ -23,6 +25,52 @@ pub struct Frame {
     pub flags: u8,
     pub keyframe: bool,
     pub unit: Vec<u8>,
+}
+
+/// The sender's half: the same media key, a fresh nonce per record. `arm`
+/// is OR'd into every record's flags (the lab marks its arm there; the
+/// viewer reads only `KEYFRAME`).
+pub struct Seal {
+    key: LessSafeKey,
+    random: SystemRandom,
+    arm: u8,
+}
+
+impl Seal {
+    pub fn new(media_key: &[u8; 32], arm: u8) -> Result<Self, Unspecified> {
+        Ok(Self {
+            key: LessSafeKey::new(UnboundKey::new(&AES_256_GCM, media_key)?),
+            random: SystemRandom::new(),
+            arm,
+        })
+    }
+
+    /// Seals `index ‖ flags ‖ unit` as `nonce ‖ ciphertext ‖ tag`, with the
+    /// record's wire number as the authenticated data: what the receiver
+    /// writes after `num ‖ size`.
+    pub fn seal(
+        &mut self,
+        num: u32,
+        index: u32,
+        flags: u8,
+        unit: &[u8],
+    ) -> Result<Vec<u8>, Unspecified> {
+        let mut nonce = [0u8; NONCE];
+        self.random.fill(&mut nonce)?;
+        let mut body = Vec::with_capacity(PLAIN_HEADER + unit.len() + TAG);
+        body.extend_from_slice(&index.to_be_bytes());
+        body.push(flags | self.arm);
+        body.extend_from_slice(unit);
+        self.key.seal_in_place_append_tag(
+            Nonce::assume_unique_for_key(nonce),
+            Aad::from(&num.to_be_bytes()[..]),
+            &mut body,
+        )?;
+        let mut record = Vec::with_capacity(NONCE + body.len());
+        record.extend_from_slice(&nonce);
+        record.extend_from_slice(&body);
+        Ok(record)
+    }
 }
 
 pub struct Decrypt {
@@ -293,4 +341,24 @@ mod tests {
             Some(1 << 31 | 1 << 30 | 1)
         );
     }
+}
+
+#[test]
+fn a_sealed_record_opens_with_the_same_key_and_its_wire_number() {
+    let mut seal = Seal::new(&key(), REPLAY).unwrap();
+    let mut decrypt = Decrypt::new(&key()).unwrap();
+    let record = seal.seal(7, 7, KEYFRAME, &[9u8; 300]).unwrap();
+    assert_eq!(record.len(), 12 + 5 + 300 + 16);
+    // What the receiver writes: `num ‖ size ‖ record`.
+    let mut wire = 7u32.to_be_bytes().to_vec();
+    wire.extend_from_slice(&(record.len() as u32).to_be_bytes());
+    wire.extend_from_slice(&record);
+    let frame = decrypt.open(&wire).unwrap().unwrap();
+    assert!(frame.keyframe);
+    assert_eq!((frame.index, frame.unit.len()), (7, 300));
+    assert_eq!(frame.flags, KEYFRAME | REPLAY);
+    // The same record under another wire number does not open.
+    let mut other = wire.clone();
+    other[..4].copy_from_slice(&8u32.to_be_bytes());
+    assert!(decrypt.open(&other).is_err());
 }

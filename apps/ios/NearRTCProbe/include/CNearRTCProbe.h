@@ -29,18 +29,26 @@ int64_t nearrtc_probe_status(uint8_t *buffer, uintptr_t capacity);
 /// Halts the receiver and the pairing loop.
 void nearrtc_probe_stop(void);
 
+/// The viewer without pairing: `media_key_hex` (64 hex characters) opens the
+/// records, `host` is where they come from, `local` where to listen (a
+/// nonzero port). The host is `nearrtc_sender_start` with the same key.
+/// Same returns as `nearrtc_probe_start`; `nearrtc_probe_stop` stops it.
+int32_t nearrtc_probe_start_direct(const char *media_key_hex, const char *host, const char *local);
+
 /// 0 once the path runs, -1 when a sender runs already, -2 for a bad config
 /// (`nearrtc_sender_status` says which). `local` is the port to send from
-/// (`ip:0` picks one), `peer` the viewer, `pair_key_hex` the session secret
-/// as 64 hex characters, `mode` one of `replay` (the measured arm: repair
+/// (`ip:0` picks one), `peer` the viewer, `media_key_hex` the session's
+/// media key as 64 hex characters (the viewer's `nearrtc_probe_start_direct`
+/// opens records with it), `mode` one of `replay` (the measured arm: repair
 /// tail, replay history, quick records), `balanced` (chunked, with parity)
-/// or `plain` (chunked, no parity).
-int32_t nearrtc_sender_start(const char *local, const char *peer, const char *pair_key_hex, const char *mode);
+/// or `plain` (chunked, no parity). Every frame is sealed as a record before
+/// it goes on the wire, as the lab's supervisor does for the worker.
+int32_t nearrtc_sender_start(const char *local, const char *peer, const char *media_key_hex, const char *mode);
 
-/// One access unit, numbered in the order pushed; 0 once sent, -1 without a
-/// sender, -2 for a frame that is not 1..=2 MB or a push after `stop`. Bit 0
-/// of `flags` is a keyframe, bit 1 a pause after it, bit 2 the delayed form
-/// of the replay arm.
+/// One access unit, sealed and numbered in the order pushed; 0 once sent,
+/// -1 without a sender, -2 for a frame over 2 MB minus the record's 33
+/// bytes, or a push after `stop`. Bit 0 of `flags` is a keyframe, bit 1 a
+/// pause after it, bit 2 the delayed form of the replay arm.
 int32_t nearrtc_sender_push(uint32_t flags, const uint8_t *data, uint32_t len);
 
 /// The keyframe requests the viewer has sent so far (-1 without a sender):

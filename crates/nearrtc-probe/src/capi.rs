@@ -5,7 +5,8 @@
 //! buffers. Nothing here dereferences a pointer the caller did not just pass
 //! in.
 #![allow(unsafe_code)]
-use crate::{Config, Status, Viewer};
+use crate::record::{self, Seal};
+use crate::{Config, Direct, Status, Viewer};
 use nearrtc_netlab::video::send::{self, Sender};
 use nearrtc_netlab::video::Path;
 use std::ffi::{c_char, CStr};
@@ -16,7 +17,8 @@ use std::time::Duration;
 
 static VIEWER: Mutex<Option<Viewer>> = Mutex::new(None);
 static STATUS: Mutex<Option<String>> = Mutex::new(None);
-static SENDER: Mutex<Option<Sender>> = Mutex::new(None);
+static SENDER: Mutex<Option<Host>> = Mutex::new(None);
+static SENDER_STATUS: Mutex<Option<String>> = Mutex::new(None);
 
 const NO_VIEWER: i64 = -1;
 const TOO_SMALL: i64 = -2;
@@ -211,54 +213,115 @@ pub extern "C" fn nearrtc_probe_stop() {
     status("stopped");
 }
 
+/// `nearrtc_probe_start_direct(media_key_hex, host, local)`: the viewer
+/// without pairing — the media key and the host's address are the app's to
+/// know, the key the host's `nearrtc_sender_start` seals records with. Same
+/// returns as `nearrtc_probe_start`.
+#[no_mangle]
+pub extern "C" fn nearrtc_probe_start_direct(
+    media_key_hex: *const c_char,
+    host: *const c_char,
+    local: *const c_char,
+) -> i32 {
+    let (key, host, local) = unsafe { (text(media_key_hex), text(host), text(local)) };
+    let result = (|| -> io::Result<bool> {
+        let media_key = secret(key, "media key")?;
+        let host = parse(host, "host")?;
+        let local = parse(local, "local")?;
+        let mut slot = VIEWER.lock().unwrap();
+        if slot.is_some() {
+            return Ok(false);
+        }
+        *slot = Some(Viewer::start_direct(Direct {
+            media_key,
+            host,
+            local,
+        })?);
+        Ok(true)
+    })();
+    match result {
+        Ok(true) => {
+            status("started");
+            0
+        }
+        Ok(false) => {
+            status("already running");
+            RUNNING
+        }
+        Err(error) => {
+            status(format!("start failed: {error}"));
+            BAD_CONFIG
+        }
+    }
+}
+
 fn sender_status(text: impl Into<String>) {
-    *STATUS.lock().unwrap() = Some(text.into());
+    *SENDER_STATUS.lock().unwrap() = Some(text.into());
+}
+
+/// The embedded sender: the transport, and the record sealing the worker's
+/// supervisor does on the host's side (`resumption.py::send`) — the viewer's
+/// `Decrypt` opens what this seals, with the same media key.
+struct Host {
+    sender: Sender,
+    seal: Seal,
 }
 
 // One path with the worker's arms: `replay` is the rd-bench arm (repair
 // tail, replay history, the quick records), `balanced` the chunked arm with
-// parity, `plain` chunks without parity. Keyframe requests are counted, not
-// written to stdout.
+// parity, `plain` chunks without parity. The media key seals the records and
+// keys the path (through `transport_secret`, as the viewer does). Keyframe
+// requests are counted, not written to stdout.
 fn start_sender(
-    secret: [u8; 32],
+    media_key: [u8; 32],
     local: SocketAddr,
     peer: SocketAddr,
     mode: &str,
-) -> io::Result<Sender> {
-    let path = Path::new(UdpSocket::bind(local)?, peer, &secret, 0, true)?;
+) -> io::Result<Host> {
+    let path_secret = crate::pairing::transport_secret(&media_key);
+    let path = Path::new(UdpSocket::bind(local)?, peer, &path_secret, 0, true)?;
     let paths: Vec<Arc<Path>> = vec![Arc::clone(&path)];
-    match mode {
+    let (sender, arm) = match mode {
         "replay" => {
             path.enable_repair();
             path.enable_replay();
             path.set_output(Box::new(io::sink()));
-            Ok(Sender::new(&paths, 0, false, true, true, true, true))
+            (
+                Sender::new(&paths, 0, false, true, true, true, true),
+                record::AUTO | record::QUICK | record::REPLAY,
+            )
         }
-        "balanced" => Ok(Sender::new(&paths, 0, false, true, true, true, false)),
-        "plain" => Ok(Sender::new(&paths, 0, false, false, false, false, false)),
-        _ => Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "mode must be replay, balanced or plain",
-        )),
-    }
+        "balanced" => (Sender::new(&paths, 0, false, true, true, true, false), 0),
+        "plain" => (Sender::new(&paths, 0, false, false, false, false, false), 0),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "mode must be replay, balanced or plain",
+            ))
+        }
+    };
+    let seal = Seal::new(&media_key, arm)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "ring rejected the media key"))?;
+    Ok(Host { sender, seal })
 }
 
-/// `nearrtc_sender_start(local, peer, pair_key_hex, mode)`: 0 once the path
+/// `nearrtc_sender_start(local, peer, media_key_hex, mode)`: 0 once the path
 /// runs, -1 when a sender runs already, -2 for a bad config (the reason is
 /// in `nearrtc_sender_status`). `local` is the port to send from (`ip:0`
-/// picks one), `peer` the viewer, `pair_key_hex` the session secret as 64
-/// hex characters, `mode` `replay`, `balanced` or `plain`.
+/// picks one), `peer` the viewer, `media_key_hex` the session's media key as
+/// 64 hex characters — the one the viewer's `nearrtc_probe_start_direct`
+/// opens records with — and `mode` `replay`, `balanced` or `plain`.
 #[no_mangle]
 pub extern "C" fn nearrtc_sender_start(
     local: *const c_char,
     peer: *const c_char,
-    pair_key_hex: *const c_char,
+    media_key_hex: *const c_char,
     mode: *const c_char,
 ) -> i32 {
     let (local, peer, key, mode) =
-        unsafe { (text(local), text(peer), text(pair_key_hex), text(mode)) };
+        unsafe { (text(local), text(peer), text(media_key_hex), text(mode)) };
     let result = (|| -> io::Result<bool> {
-        let secret = secret(key, "pair key")?;
+        let media_key = secret(key, "media key")?;
         let local = parse(local, "local")?;
         let peer = parse(peer, "peer")?;
         let mode = mode.unwrap_or_else(|| "replay".into());
@@ -266,7 +329,7 @@ pub extern "C" fn nearrtc_sender_start(
         if slot.is_some() {
             return Ok(false);
         }
-        *slot = Some(start_sender(secret, local, peer, &mode)?);
+        *slot = Some(start_sender(media_key, local, peer, &mode)?);
         Ok(true)
     })();
     match result {
@@ -285,10 +348,12 @@ pub extern "C" fn nearrtc_sender_start(
     }
 }
 
-/// `nearrtc_sender_push(flags, data, len)`: one access unit, numbered in the
-/// order pushed. Bit 0 of `flags` is a keyframe, bit 1 a pause after it,
-/// bit 2 the delayed form of the replay arm. 0 once sent, -1 without a
-/// sender, -2 for a frame that is not 1..=2 MB or a push after `stop`.
+/// `nearrtc_sender_push(flags, data, len)`: one access unit, sealed as a
+/// record and numbered in the order pushed (the number is the record's
+/// authenticated data and the frame index the viewer sees). Bit 0 of
+/// `flags` is a keyframe, bit 1 a pause after it, bit 2 the delayed form of
+/// the replay arm. 0 once sent, -1 without a sender, -2 for a frame that is
+/// not 1..=2 MB minus the record's 33 bytes, or a push after `stop`.
 #[no_mangle]
 pub extern "C" fn nearrtc_sender_push(flags: u32, data: *const u8, len: u32) -> i32 {
     if data.is_null() {
@@ -297,12 +362,22 @@ pub extern "C" fn nearrtc_sender_push(flags: u32, data: *const u8, len: u32) -> 
     // SAFETY: `len` bytes of `data` are the caller's for the call.
     let frame = unsafe { std::slice::from_raw_parts(data, len as usize) };
     let bit = |mask: u32, flag: u32| if flags & mask != 0 { flag } else { 0 };
-    let raw = len | bit(1, send::INDEPENDENT) | bit(2, send::PAUSE) | bit(4, send::DELAYED);
     let mut slot = SENDER.lock().unwrap();
-    let Some(sender) = slot.as_mut() else {
+    let Some(host) = slot.as_mut() else {
         return NO_SENDER;
     };
-    match sender.push(raw, frame) {
+    let num = host.sender.pushed();
+    let sealed = host
+        .seal
+        .seal(num, num, record::KEYFRAME * u8::from(flags & 1 != 0), frame);
+    let Ok(record) = sealed else {
+        return BAD_FRAME;
+    };
+    let raw = record.len() as u32
+        | bit(1, send::INDEPENDENT)
+        | bit(2, send::PAUSE)
+        | bit(4, send::DELAYED);
+    match host.sender.push(raw, &record) {
         Ok(()) => 0,
         Err(_) => BAD_FRAME,
     }
@@ -317,7 +392,7 @@ pub extern "C" fn nearrtc_sender_requests() -> i64 {
         .lock()
         .unwrap()
         .as_ref()
-        .map(|sender| sender.refreshes() as i64)
+        .map(|host| host.sender.refreshes() as i64)
         .unwrap_or(NO_SENDER as i64)
 }
 
@@ -330,7 +405,7 @@ pub extern "C" fn nearrtc_sender_link_kbps() -> i64 {
         .lock()
         .unwrap()
         .as_ref()
-        .map(|sender| sender.link_kbps() as i64)
+        .map(|host| host.sender.link_kbps() as i64)
         .unwrap_or(NO_SENDER as i64)
 }
 
@@ -342,15 +417,15 @@ pub extern "C" fn nearrtc_sender_stats(buffer: *mut u8, capacity: usize) -> i64 
         .lock()
         .unwrap()
         .as_ref()
-        .map(|sender| {
+        .map(|host| {
             format!(
                 "{{\"pushed\":{},\"sent\":{:?},\"errors\":{:?},\"skipped\":{:?},\"requests\":{},\"link_kbps\":{}}}",
-                sender.pushed(),
-                sender.sent(),
-                sender.errors(),
-                sender.skipped(),
-                sender.refreshes(),
-                sender.link_kbps()
+                host.sender.pushed(),
+                host.sender.sent(),
+                host.sender.errors(),
+                host.sender.skipped(),
+                host.sender.refreshes(),
+                host.sender.link_kbps()
             )
         })
         .unwrap_or_else(|| "{}".into());
@@ -360,7 +435,7 @@ pub extern "C" fn nearrtc_sender_stats(buffer: *mut u8, capacity: usize) -> i64 
 /// `nearrtc_sender_status(buffer, capacity)`: the last message.
 #[no_mangle]
 pub extern "C" fn nearrtc_sender_status(buffer: *mut u8, capacity: usize) -> i64 {
-    let text = STATUS
+    let text = SENDER_STATUS
         .lock()
         .unwrap()
         .clone()
@@ -377,7 +452,7 @@ pub extern "C" fn nearrtc_sender_stop() -> i32 {
         .lock()
         .unwrap()
         .take()
-        .map(|mut sender| sender.finish());
+        .map(|mut host| host.sender.finish());
     match ended {
         None => NO_SENDER,
         Some(Ok(())) => {
@@ -442,5 +517,60 @@ mod tests {
         assert_eq!(nearrtc_sender_stop(), NO_SENDER);
         assert_eq!(nearrtc_sender_push(0, frame.as_ptr(), 3), NO_SENDER);
         assert_eq!(nearrtc_sender_requests(), NO_SENDER as i64);
+    }
+
+    #[test]
+    fn an_embedded_host_reaches_an_embedded_viewer_without_pairing() {
+        // Both ports are chosen first: the viewer must know where the host
+        // sends from, the host where the viewer listens.
+        let probe = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let viewer_at = CString::new(probe.local_addr().unwrap().to_string()).unwrap();
+        drop(probe);
+        let probe = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let host_at = CString::new(probe.local_addr().unwrap().to_string()).unwrap();
+        drop(probe);
+        let key = CString::new("11".repeat(32)).unwrap();
+        let mode = CString::new("replay").unwrap();
+        assert_eq!(
+            nearrtc_probe_start_direct(key.as_ptr(), host_at.as_ptr(), viewer_at.as_ptr()),
+            0
+        );
+        let mut status = [0u8; 128];
+        for _ in 0..40 {
+            let len = nearrtc_probe_status(status.as_mut_ptr(), status.len());
+            if std::str::from_utf8(&status[..len as usize])
+                .unwrap()
+                .starts_with("streaming")
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(
+            nearrtc_sender_start(
+                host_at.as_ptr(),
+                viewer_at.as_ptr(),
+                key.as_ptr(),
+                mode.as_ptr()
+            ),
+            0
+        );
+        let unit = vec![7u8; 3000];
+        assert_eq!(nearrtc_sender_push(1, unit.as_ptr(), unit.len() as u32), 0);
+        let mut frame = [0u8; 4096];
+        let mut len = 0;
+        for _ in 0..50 {
+            len = nearrtc_probe_poll(frame.as_mut_ptr(), frame.len(), 100);
+            if len > 0 {
+                break;
+            }
+        }
+        assert_eq!(nearrtc_sender_stop(), 0);
+        nearrtc_probe_stop();
+        assert!(len as usize >= 5 + unit.len(), "len={len}");
+        // `index u32 ‖ flags u8 ‖ access unit`: the first frame, a keyframe.
+        assert_eq!(&frame[..4], &0u32.to_be_bytes());
+        assert_eq!(frame[4] & 1, 1);
+        assert_eq!(&frame[5..5 + unit.len()], &unit[..]);
     }
 }

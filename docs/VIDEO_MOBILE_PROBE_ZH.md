@@ -207,13 +207,14 @@ OUT=/tmp/nearrtc-mobile/ios SECONDS=40 apps/ios/NearRTCProbe/run-sim.sh
 
 ## 9. 嵌进别的 App：两边的库接口（2026-01-01 晚，提交 807c8f3 起）
 
-NearRTC 的两边现在都是一个 `.so` / 静态库里的 C 函数；发送端不再需要实验室的 worker 程序，观看端就是探针 iOS / 安卓嵌的那套。头文件 `apps/ios/NearRTCProbe/include/CNearRTCProbe.h`。约定：返回值 0 是成功，负数是错误；字符串由调用方给缓冲区、函数返回长度（-2 = 缓冲区太小）；密钥是 64 个十六进制字符，怎么在两端之间交换是 App 自己的信令的事。
+NearRTC 的两边现在都是一个 `.so` / 静态库里的 C 函数；发送端不再需要实验室的 worker 程序，观看端就是探针 iOS 嵌的那套。头文件 `apps/ios/NearRTCProbe/include/CNearRTCProbe.h`。约定：返回值 0 是成功，负数是错误；字符串由调用方给缓冲区、函数返回长度（-2 = 缓冲区太小）；直连模式下两边的密钥是同一个 32 字节「媒体密钥」（64 个十六进制字符）：发送端用它给每一帧加密（和实验室监督进程给 worker 做的一样），观看端用它解开，路径签名密钥也由它导出；怎么在两端之间交换是 App 自己的信令的事。安卓那个 `.so` 是另一个编译开关（`--features android`），走 JNI、不含这组 C 函数。
 
 **观看端**（探针 iOS / 安卓就是这么嵌的）：
 
 | 函数 | 做什么 |
 |---|---|
-| `nearrtc_probe_start(pair_key_hex, directory, local)` | 起配对和接收；`directory` 是配对目录地址，`local` 是本机绑定地址 |
+| `nearrtc_probe_start(pair_key_hex, directory, local)` | 走实验室的配对目录起接收（探针用的）；`directory` 是配对目录地址，`local` 是本机绑定地址 |
+| `nearrtc_probe_start_direct(media_key_hex, host, local)` | **不走配对**：拿媒体密钥 + 宿主地址直接起接收，会话不轮换；`local` 要给非零端口 |
 | `nearrtc_probe_set_conceal(on)` | 丢帧后继续解（默认关） |
 | `nearrtc_probe_poll(buffer, capacity, timeout_ms)` | 取下一帧（`index u32 ‖ flags u8 ‖ access unit`），解码器从这里喂 |
 | `nearrtc_probe_stats` / `nearrtc_probe_status` | 统计 JSON（含 `srtt_ms`、`requests`、`concealed`）/ 状态文本 |
@@ -223,8 +224,8 @@ NearRTC 的两边现在都是一个 `.so` / 静态库里的 C 函数；发送端
 
 | 函数 | 做什么 |
 |---|---|
-| `nearrtc_sender_start(local, peer, pair_key_hex, mode)` | 起发送路径；`local` 是发送端口（`ip:0` 自选），`peer` 是观看端地址；`mode` 三选一：`replay`（rd-bench 量的那条臂：修复尾包、重传缓存、快记录，**推荐**）、`balanced`（分片 + 校验）、`plain`（只分片） |
-| `nearrtc_sender_push(flags, data, len)` | 送一帧编码输出（access unit），按调用顺序编号；`flags` 位 0 = 关键帧、位 1 = 发完停一下（静止画面）、位 2 = replay 臂的延迟形式；单帧最大 2 MB |
+| `nearrtc_sender_start(local, peer, media_key_hex, mode)` | 起发送路径；`local` 是发送端口（`ip:0` 自选），`peer` 是观看端地址，`media_key_hex` 是和观看端 `start_direct` 相同的媒体密钥；`mode` 三选一：`replay`（rd-bench 量的那条臂：修复尾包、重传缓存、快记录，**推荐**）、`balanced`（分片 + 校验）、`plain`（只分片） |
+| `nearrtc_sender_push(flags, data, len)` | 送一帧编码输出（access unit）：库里先加密成记录、按调用顺序编号再上网络；`flags` 位 0 = 关键帧、位 1 = 发完停一下（静止画面）、位 2 = replay 臂的延迟形式；单帧最大 2 MB 减记录头 33 字节 |
 | `nearrtc_sender_requests()` | 观看端至今要了几次关键帧——宿主拿它和上次比，变了就让编码器下一帧出关键帧 |
 | `nearrtc_sender_link_kbps()` | 观看端量到的到达速率（kbit/s，没量到是 0）——编码器的目标码率跟着它走 |
 | `nearrtc_sender_stats` / `nearrtc_sender_status` | 统计 JSON（推了几帧、每个路径发 / 错 / 跳了几个包、关键帧请求数、链路速率）/ 状态文本 |
@@ -232,4 +233,4 @@ NearRTC 的两边现在都是一个 `.so` / 静态库里的 C 函数；发送端
 
 宿主一侧要做的事就三件：编码出帧就 `push`、看 `requests` 决定何时出关键帧、看 `link_kbps` 调码率。等待时间、重传、校验片这些都在库里，按往返和码率自适应（`VIDEO_RDBENCH_ZH.md` §10.4）。
 
-**没做的**：观看端的 `start` 还走实验室的配对目录（`directory`），「直接给密钥 + 宿主地址」的入口下一轮加；库还叫 `libnearrtc_probe`（CI 产物名同），改名要动 CI、iOS / 安卓打包脚本，放到下一轮；Windows 侧只有 CI 编出来的 worker（`neartc-video-windows-x86_64`），没有 Windows 上的宿主 App 或观看端 App 用这套接口；`replay` 臂之外的两个模式（`balanced`、`plain`）没有在真机上量过；发送端接口只有单元测试（本机回环推 3 帧、C 接口起停一轮），还没在真机上从一个宿主 App 走过。
+**没做的**：直连模式（`start_direct` + 发送端）只有本机回环的端到端单元测试（同一进程里宿主推一帧、观看端收到并解开），还没在两台机器 / 真机之间走过，也没有 Android 的 JNI 版发送端；库还叫 `libnearrtc_probe`（CI 产物名同），改名要动 CI、iOS / 安卓打包脚本，放到下一轮；Windows 侧只有 CI 编出来的 worker（`neartc-video-windows-x86_64`），没有 Windows 上的宿主 App 或观看端 App 用这套接口；`replay` 臂之外的两个模式（`balanced`、`plain`）没有在真机上量过；发送端接口还没在真机上从一个宿主 App 走过。

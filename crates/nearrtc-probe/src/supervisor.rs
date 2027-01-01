@@ -135,6 +135,15 @@ pub struct Viewer {
     thread: Option<JoinHandle<()>>,
 }
 
+/// A viewer that skips pairing: the media key and the host's address are
+/// the app's to know (its own signaling), and the session does not rotate.
+#[derive(Clone, Copy)]
+pub struct Direct {
+    pub media_key: [u8; 32],
+    pub host: SocketAddr,
+    pub local: SocketAddr,
+}
+
 impl Viewer {
     /// Starts pairing at once; `Err` only for a config that cannot work.
     pub fn start(config: Config) -> io::Result<Self> {
@@ -158,6 +167,35 @@ impl Viewer {
                 let shared = Arc::clone(&shared);
                 let running = Arc::clone(&running);
                 move || run(config, shared, running)
+            })?;
+        Ok(Self {
+            shared,
+            running,
+            thread: Some(thread),
+        })
+    }
+
+    /// Starts the receiver at once on the given media key and host.
+    pub fn start_direct(direct: Direct) -> io::Result<Self> {
+        if direct.local.port() == 0 || direct.host.port() == 0 {
+            return Err(invalid("ports must be nonzero"));
+        }
+        if !direct.local.ip().is_ipv4() || !direct.host.ip().is_ipv4() {
+            return Err(invalid("the lab is IPv4"));
+        }
+        video::lab();
+        let shared = Arc::new(Shared {
+            frames: Mutex::new(None),
+            status: Mutex::new(Status::Pairing),
+            stats: Mutex::new(Stats::default()),
+        });
+        let running = Arc::new(AtomicBool::new(true));
+        let thread = std::thread::Builder::new()
+            .name("neartc-probe".into())
+            .spawn({
+                let shared = Arc::clone(&shared);
+                let running = Arc::clone(&running);
+                move || run_direct(direct, shared, running)
             })?;
         Ok(Self {
             shared,
@@ -249,6 +287,32 @@ fn run(config: Config, shared: Arc<Shared>, running: Arc<AtomicBool>) {
     shared.set_status(Status::Idle);
 }
 
+// The direct mode's loop: one session at a time, restarted when the socket
+// goes quiet or the host leaves, until `stop`.
+fn run_direct(direct: Direct, shared: Arc<Shared>, running: Arc<AtomicBool>) {
+    while running.load(Ordering::Acquire) {
+        shared.set_status(Status::Pairing);
+        match Worker::open(&direct.media_key, direct.local, direct.host, &shared) {
+            Ok(mut worker) => {
+                shared.set_status(Status::Streaming);
+                shared.stats.lock().unwrap().sessions += 1;
+                shared.note(format!("media_started {}", direct.host));
+                while running.load(Ordering::Acquire) && !worker.thread.is_finished() {
+                    std::thread::sleep(POLL);
+                }
+                worker.halt.store(true, Ordering::Release);
+                let _ = worker.thread.join();
+                shared.note("media_exited");
+            }
+            Err(error) => {
+                shared.note(format!("media_retry: {error}"));
+                sleep(&running, OUTAGE);
+            }
+        }
+    }
+    shared.set_status(Status::Idle);
+}
+
 struct Worker {
     thread: JoinHandle<()>,
     halt: Arc<AtomicBool>,
@@ -262,11 +326,23 @@ impl Worker {
         shared: &Arc<Shared>,
     ) -> io::Result<Worker> {
         let media_key = pairing::mac(&config.secret, b"media", &epoch);
-        let secret = pairing::transport_secret(&media_key);
+        Worker::open(&media_key, config.local, peer, shared)
+    }
+
+    /// One receiver session: the media key opens the records and keys the
+    /// path. The pairing mode derives it from the pair key and the epoch;
+    /// the direct mode is handed it.
+    fn open(
+        media_key: &[u8; 32],
+        local: SocketAddr,
+        peer: SocketAddr,
+        shared: &Arc<Shared>,
+    ) -> io::Result<Worker> {
+        let secret = pairing::transport_secret(media_key);
         let mut decrypt =
-            Decrypt::new(&media_key).map_err(|_| invalid("ring rejected the media key"))?;
+            Decrypt::new(media_key).map_err(|_| invalid("ring rejected the media key"))?;
         decrypt.set_conceal(crate::conceal());
-        let socket = UdpSocket::bind(config.local)?;
+        let socket = UdpSocket::bind(local)?;
         // A large IDR may be several hundred datagrams (the worker's 2 MiB).
         socket2::SockRef::from(&socket).set_recv_buffer_size(2 * 1024 * 1024)?;
         let path = Path::new(socket, peer, &secret, 0, false)?;
