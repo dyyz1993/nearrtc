@@ -12,7 +12,7 @@ import java.util.Properties;
 // Everything the app needs comes from its private files directory, pushed
 // with `adb shell run-as nearrtc.probe`, never from a command line:
 // `probe.properties` (directory, local, input, width, height, probe,
-// lowlatency, drainwait, spsvui, hud, play) and `pair.key` (the 32-byte lab pair key, raw or 64 hex characters).
+// lowlatency, drainwait, spsvui, hud, play, pace, pacelag) and `pair.key` (the 32-byte lab pair key, raw or 64 hex characters).
 final class Config {
     final byte[] pairKey;
     final String directory;
@@ -39,6 +39,17 @@ final class Config {
     // instead of the stream: the same screen at its best, to tell what a
     // recorder catches from what the stream delivers.
     final String play;
+    // Show one decoded frame per refresh, each in its own refresh: the
+    // stream's frame interval in milliseconds (16.7 for 60 fps), 0 to let
+    // each frame go as soon as it is decoded. Costs up to one frame of
+    // delay, and only makes sense without the click probe, whose
+    // presentation stamp is taken when a frame is let go.
+    final double paceMs;
+    // With pacing, how many milliseconds before its refresh a frame is let
+    // go: the compositor latches a refresh a little before it happens, and
+    // a frame let go inside that window reaches the panel one refresh late
+    // and the screen recorder not at all.
+    final double paceLeadMs;
 
     private Config(byte[] pairKey, Properties p) throws IOException {
         this.pairKey = pairKey;
@@ -53,6 +64,8 @@ final class Config {
         spsVui = Boolean.parseBoolean(p.getProperty("spsvui", "false"));
         hud = !"false".equals(p.getProperty("hud"));
         play = p.getProperty("play", "");
+        paceMs = Double.parseDouble(p.getProperty("pace", "0"));
+        paceLeadMs = Double.parseDouble(p.getProperty("pacelag", "2"));
     }
 
     static Config load(Path files) throws IOException {

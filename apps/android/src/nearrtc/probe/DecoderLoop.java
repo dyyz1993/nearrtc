@@ -75,7 +75,8 @@ final class DecoderLoop implements Runnable {
 
     String line() {
         return frames + " shown, " + copies + " copies (" + stamped + " with a render stamp, "
-                + slowCopies + " slow, " + fallbacks + " copy failures), " + spsRewritten + " sps rewritten, luma "
+                + slowCopies + " slow, " + fallbacks + " copy failures), " + spsRewritten + " sps rewritten"
+                + (config.paceMs > 0 ? ", " + paced + " paced" : "") + ", luma "
                 + (lastLuma < 0 ? "-" : String.format(Locale.ROOT, "%.3f", lastLuma));
     }
 
@@ -339,8 +340,17 @@ final class DecoderLoop implements Runnable {
     // presentation time carries our sequence number through. The first
     // look waits a little (Config.drainWaitMs) so a frame the decoder
     // finishes just after a queue is not left sitting until the next one.
+    // With Config.paceMs each frame also gets its own refresh: it is let go
+    // for a slot one stream interval after the last one, because two frames
+    // let go within one refresh both reach the compositor and only the
+    // newer one reaches the panel.
+    private long nextSlot;
+    private int paced;
+
     private void drain() {
         long wait = config.drainWaitMs * 1000L;
+        long period = (long) (config.paceMs * 1_000_000L);
+        long lead = (long) (config.paceLeadMs * 1_000_000L);
         for (;;) {
             int output = codec.dequeueOutputBuffer(info, wait);
             wait = 0;
@@ -351,7 +361,20 @@ final class DecoderLoop implements Runnable {
             synchronized (decoded) {
                 decoded.put(shown, System.nanoTime());
             }
-            codec.releaseOutputBuffer(output, true);
+            if (period > 0) {
+                long now = System.nanoTime();
+                // After a stall the line has run far ahead of the frames:
+                // a new line starts here rather than showing old frames late.
+                if (nextSlot - now > 2 * period) {
+                    nextSlot = 0;
+                }
+                long slot = Math.max(nextSlot, now + lead);
+                codec.releaseOutputBuffer(output, slot);
+                nextSlot = slot + period;
+                paced++;
+            } else {
+                codec.releaseOutputBuffer(output, true);
+            }
             frames++;
             if (probe != null) {
                 released(shown);
