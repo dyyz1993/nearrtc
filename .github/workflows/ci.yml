@@ -100,6 +100,14 @@ jobs:
       - run: pip install av numpy cryptography
       - name: Host to viewer through the pairing directory
         run: python -B apps/windows/loopback.py --seconds 10 --shape delay=120,loss=3
+      - name: Which H.264 encoders this PyAV has
+        run: python -B apps/windows/host.py --encoder list
+      # Media Foundation on the runner is the vendor's software encoder (no GPU
+      # here); the pass checks the K path — keyframes on request — through it,
+      # and skips when the runner has none.
+      - name: Host through Media Foundation, keyframes on request only
+        if: runner.os == 'Windows'
+        run: python -B apps/windows/loopback.py --seconds 8 --encoder h264_mf --keyint 600
   # The iOS probe as a device build, ad-hoc signed on the runner: a Mac with
   # the development identity re-signs it with a profile that covers the phone
   # (apps/ios/NearRTCProbe/sign-device.sh). The simulator build stays on a
