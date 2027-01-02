@@ -423,7 +423,11 @@ struct Halt {
 
 impl Events for Halt {
     fn note(&mut self, message: &str) {
-        self.shared.note(format!("rx {message}"));
+        // A repair count arrives dozens of times a second; it would push
+        // every ask and give-up out of the ring before a stats line shows them.
+        if !message.starts_with("repaired=") {
+            self.shared.note(format!("rx {message}"));
+        }
     }
     fn halt(&self) -> bool {
         self.halt.load(Ordering::Acquire)
