@@ -359,7 +359,13 @@ pub fn receive<W: Write>(
         let skipped = state.next - state.completed;
         // The record at the head before this packet, for the give-up note.
         let head = state.next;
-        state.motion = sockets[index].motion_replay();
+        // Until the viewer has delivered a frame it has not named its arm. A
+        // cold start is treated as the replay arm: the first keyframe's
+        // records are held for the whole wait and its missing shards asked
+        // for, instead of falling through four records and waiting for the
+        // next keyframe to arrive whole — on a long or lossy path that was a
+        // give-up every four records until one did.
+        state.motion = sockets[index].motion_replay() || sockets[index].unindicated();
         state.delayed = sockets[index].delayed();
         let (hold, conceal) = sockets[index].waits();
         let concealing = sockets[index].conceal();

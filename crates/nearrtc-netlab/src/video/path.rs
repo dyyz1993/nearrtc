@@ -456,6 +456,11 @@ impl Path {
         }
         self.held.load(Ordering::Acquire) == (AUTO | QUICK | REPLAY)
     }
+    /// No frame has been delivered yet, so the viewer has said nothing about
+    /// its arm: the receiver's cold start.
+    pub fn unindicated(&self) -> bool {
+        self.held.load(Ordering::Acquire) == u32::MAX
+    }
 
     pub fn remember(&self, id: u32, body: &[u8], independent: bool, compact: bool) {
         if let Some(history) = self.history.get() {
@@ -986,6 +991,14 @@ mod tests {
         let path = Path::new(socket, peer, &[3; 32], 0, false)?;
         let ms = Duration::from_millis;
         let shipped = (replay::WAIT, super::super::receive::CONCEAL_WAIT);
+        // A cold start: no frame delivered, so no arm named yet; the
+        // receiver holds and repairs as the replay arm until one is.
+        assert!(path.unindicated());
+        assert!(!path.motion_replay());
+        path.set_hold(AUTO | QUICK | REPLAY);
+        assert!(!path.unindicated());
+        assert!(path.motion_replay());
+        path.set_hold(u32::MAX);
         // No repair timed yet: the trip is assumed long, and the budget
         // covers two of those retries (a 240 ms path asked each hole twice
         // at join under the floor spacing, before its repair could arrive).
