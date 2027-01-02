@@ -10,7 +10,7 @@ KIND=${2:-sim}
 if [ "$KIND" = sim ]; then
   TARGET=aarch64-apple-ios-sim; SDKNAME=iphonesimulator; TRIPLE=arm64-apple-ios17.0-simulator
 else
-  TARGET=aarch64-apple-ios; SDKNAME=iphoneos; TRIPLE=arm64-apple-ios15.0
+  TARGET=aarch64-apple-ios; SDKNAME=iphoneos; TRIPLE=arm64-apple-ios17.0
 fi
 export PATH=$HOME/.cargo/bin:$PATH
 rustup target list --installed | /usr/bin/grep -qx "$TARGET" || rustup target add "$TARGET"
