@@ -89,13 +89,14 @@ impl Decoder {
         size: usize,
         body: &[u8],
         next: u32,
+        window: u32,
         frames: &BTreeMap<u32, Frame>,
     ) -> Option<(u32, Vec<u8>)> {
         let part = field ^ (FLAG | fec::FLAG);
         if !(5..=MAX + 4).contains(&size)
             || part >= size.div_ceil(CHUNK)
             || id + 4 < next
-            || id > next + super::replay::WINDOW
+            || id > next + window
         {
             return None;
         }
@@ -145,8 +146,8 @@ impl Decoder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{delayed_packets, replay, Receiver};
-    use std::time::Instant;
+    use crate::video::{replay, send::delayed_packets, Receiver};
+    use std::time::{Duration, Instant};
 
     fn motion() -> Receiver {
         Receiver {
@@ -206,7 +207,7 @@ mod tests {
             }
         }
         assert!(out.is_empty());
-        assert_eq!(rx.missing(Instant::now()), Some((1, 17, u16::MAX)));
+        assert_eq!(rx.missing(Instant::now()), Some((1, 17, u128::MAX)));
     }
 
     #[test]
@@ -222,7 +223,7 @@ mod tests {
         for p in [&pieces[0], &pieces[2]] {
             rx.ingest(p, 100, &mut out).unwrap();
         }
-        let repair = h.take(1, 1, 2, t);
+        let repair = h.take(1, 1, 2, t + Duration::from_millis(40));
         assert_eq!(repair, vec![pieces[1].clone()]);
         rx.ingest(&repair[0], 100, &mut out).unwrap();
         assert_eq!(&out[8..], &raw);

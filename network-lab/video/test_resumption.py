@@ -6,6 +6,7 @@ import struct
 import sys
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -228,6 +229,124 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
                     for num, body in enumerate(data[4:] for data in written)
                 ]
                 self.assertEqual(flags, expected)
+
+    async def test_conceal_lets_records_past_a_gap_through_but_not_a_late_replay(self):
+        """Without the switch everything after a lost record waits for the next
+        keyframe. Concealing, the records past the gap go on (the decoder
+        papers over the missing picture); a late replay of the gap, and every
+        record before the first keyframe, are still held."""
+        cipher = AESGCM(os.urandom(32))
+        eco = ECO | AUTO | QUICK | REPLAY
+
+        class Worker:
+            """The receiver's stdout: `num ‖ size ‖ nonce ‖ ciphertext ‖ tag`."""
+
+            def __init__(self, records):
+                self.source = io.BytesIO()
+                for num, flags in records:
+                    nonce = os.urandom(12)
+                    head = struct.pack("!II", num, 0)
+                    data = nonce + cipher.encrypt(nonce, HEADER.pack(num, flags), head[:4])
+                    self.source.write(struct.pack("!II", num, len(data)) + data)
+                self.source.seek(0)
+                self.written = b""
+
+            def write(self, data):
+                self.written += data
+
+            async def drain(self):
+                pass
+
+            async def readexactly(self, n):
+                data = self.source.read(n)
+                if len(data) < n:
+                    raise asyncio.IncompleteReadError(data, n - len(data))
+                return data
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                raise StopAsyncIteration
+
+        async def run(conceal, records):
+            shown = []
+
+            async def on_frame(index, key, data):
+                shown.append(index)
+
+            endpoint = Endpoint(
+                b"", None, False, None, protect="replay", conceal=conceal, on_frame=on_frame
+            )
+            endpoint.cipher = cipher
+            worker = Worker(records)
+            endpoint.proc = SimpleNamespace(stdout=worker, stdin=worker, stderr=worker)
+            with self.assertRaises(asyncio.IncompleteReadError):
+                await endpoint.consume(endpoint.proc)
+            return shown, endpoint.concealed
+
+        key, delta = KEYFRAME | eco, eco
+        cases = [
+            # A lost record then more deltas: held for the next keyframe, or let through.
+            ([(0, key), (2, delta), (3, delta), (4, key), (5, delta)], [0, 4, 5], [0, 2, 3, 4, 5], 1),
+            # A late replay of the gap is not fed once the decoder moved on.
+            ([(0, key), (2, delta), (1, delta), (3, delta)], [0, 1], [0, 2, 3], 1),
+            # Nothing plays before the first keyframe.
+            ([(1, delta), (2, delta)], [], [], 0),
+        ]
+        for records, strict, concealed, count in cases:
+            with self.subTest(records=[num for num, _ in records]):
+                self.assertEqual((await run(False, records))[0], strict)
+                self.assertEqual(await run(True, records), (concealed, count))
+
+    async def test_only_a_concealing_viewer_passes_the_switch_to_its_worker(self):
+        class Pipe:
+            def write(self, data):
+                pass
+
+            async def drain(self):
+                pass
+
+            async def readuntil(self, marker):
+                return b"ready\n"
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                raise StopAsyncIteration
+
+        class Stdout:
+            async def readexactly(self, n):
+                raise asyncio.IncompleteReadError(b"", n)
+
+            async def read(self, n):
+                return b""
+
+        for sender, conceal, expected in ((False, True, "1"), (True, True, None), (False, False, None)):
+            with self.subTest(sender=sender, conceal=conceal):
+                endpoint = Endpoint(
+                    b"",
+                    None,
+                    sender,
+                    ("127.0.0.1", 2),
+                    protect="replay",
+                    conceal=conceal,
+                    event=lambda name: None,
+                )
+                seen = {}
+
+                async def spawn(*args, env=None, **kwargs):
+                    seen["env"] = env
+                    return SimpleNamespace(
+                        stdin=Pipe(), stdout=Stdout(), stderr=Pipe(), returncode=None
+                    )
+
+                with mock.patch.object(asyncio, "create_subprocess_exec", spawn):
+                    await endpoint.start(bytes(32), ("127.0.0.1", 1))
+                endpoint.reader.cancel()
+                await asyncio.gather(endpoint.reader, return_exceptions=True)
+                self.assertEqual(seen["env"] and seen["env"].get("NEARRTC_LAB_CONCEAL"), expected)
 
     async def test_worker_failure_stops_the_pump(self):
         class Fake:

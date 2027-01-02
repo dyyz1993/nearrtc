@@ -12,6 +12,14 @@ jobs:
         run: cargo fmt --manifest-path crates/Cargo.toml --all -- --check
       - name: Test workspace
         run: cargo test --manifest-path crates/Cargo.toml --workspace --locked
+      - name: Build the video worker
+        run: cargo build --manifest-path crates/Cargo.toml --locked --release --bin neartc-video
+      # The host → viewer loopback below runs it without building again.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neartc-video-linux-x86_64
+          path: crates/target/release/neartc-video
+          if-no-files-found: error
   rust-windows-x86_64:
     runs-on: windows-latest
     steps:
@@ -21,6 +29,13 @@ jobs:
         run: cargo test --manifest-path crates/Cargo.toml --workspace --locked
       - name: Build the video worker
         run: cargo build --manifest-path crates/Cargo.toml --locked --release --bin neartc-video
+      # The supervisor spawns this binary; a Mac that cannot build (swap rule)
+      # takes it from here.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neartc-video-windows-x86_64
+          path: crates/target/release/neartc-video.exe
+          if-no-files-found: error
   rust-macos-arm64:
     runs-on: macos-latest
     steps:
@@ -30,6 +45,90 @@ jobs:
         run: cargo test --manifest-path crates/Cargo.toml --workspace --locked
       - name: Build the video worker
         run: cargo build --manifest-path crates/Cargo.toml --locked --release --bin neartc-video
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neartc-video-macos-arm64
+          path: crates/target/release/neartc-video
+          if-no-files-found: error
+  # The Android probe's JNI library, cross-compiled and kept as an artifact:
+  # a Java-only APK build then needs no Rust toolchain (`apps/android/build.sh`
+  # with LIB=). The runner's own NDK; the same two variables as build.sh.
+  android-aarch64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Cross-compile the probe library
+        run: |
+          NDK=${ANDROID_NDK_LATEST_HOME:?no NDK on the runner}
+          TC=$(ls -d "$NDK"/toolchains/llvm/prebuilt/* | tail -1)/bin
+          export AR_aarch64_linux_android="$TC/llvm-ar"
+          # ring's C code is built by cc-rs, which looks for the target's clang by name.
+          export CC_aarch64_linux_android="$TC/aarch64-linux-android24-clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TC/aarch64-linux-android24-clang"
+          cd crates && cargo build --release --target aarch64-linux-android --features android -p nearrtc-probe --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libnearrtc_probe-aarch64-linux-android
+          path: crates/target/aarch64-linux-android/release/libnearrtc_probe.so
+          if-no-files-found: error
+  # The Python host (apps/windows/host.py: any raw or screen source through
+  # libx264 to the supervisor's record input) end to end with the lab viewer
+  # on one machine, synthetic source, through the 240 ms + 3 % shaper. The
+  # same script is the Windows host's smoke test on a real machine.
+  host-viewer-loopback:
+    needs: [rust-linux-x86_64, rust-windows-x86_64]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: neartc-video-${{ runner.os == 'Windows' && 'windows-x86_64' || 'linux-x86_64' }}
+          path: crates/target/release
+      # The artifact loses the executable bit; the supervisor spawns it as is.
+      - run: chmod +x crates/target/release/neartc-video
+        if: runner.os != 'Windows'
+      - run: pip install av numpy cryptography
+      - name: Host to viewer through the pairing directory
+        run: python -B apps/windows/loopback.py --seconds 10 --shape delay=120,loss=3
+      - name: Which H.264 encoders this PyAV has
+        run: python -B apps/windows/host.py --encoder list
+      # Media Foundation on the runner is the vendor's software encoder (no GPU
+      # here); the pass checks the K path — keyframes on request — through it,
+      # and skips when the runner has none.
+      - name: Host through Media Foundation, keyframes on request only
+        if: runner.os == 'Windows'
+        run: python -B apps/windows/loopback.py --seconds 8 --encoder h264_mf --keyint 600
+  # The iOS probe as a device build, ad-hoc signed on the runner: a Mac with
+  # the development identity re-signs it with a profile that covers the phone
+  # (apps/ios/NearRTCProbe/sign-device.sh). The simulator build stays on a
+  # cloud Mac with the lab (run-sim.sh).
+  ios-probe-device:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - name: Build the probe for a device
+        run: apps/ios/NearRTCProbe/build.sh apps/ios/NearRTCProbe/build ios
+      # ditto keeps the executable bit; a bare artifact upload does not.
+      - name: Package
+        run: cd apps/ios/NearRTCProbe/build && ditto -c -k --keepParent NearRTCProbe.app NearRTCProbe-ios.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NearRTCProbe-ios-device
+          path: apps/ios/NearRTCProbe/build/NearRTCProbe-ios.zip
+          if-no-files-found: error
   # The two-host bench's stdlib-only parts (UDP forwarder, control channel,
   # offline merge, rate controller) on the platforms the product targets.
   lab-python-windows:
@@ -40,5 +139,5 @@ jobs:
           python-version: "3.12"
       - uses: actions/checkout@v4
       - name: Test the bench (stdlib only)
-        run: python -B -m unittest test_bench_shaper test_bench_merge test_bench_channel test_refine
+        run: python -B -m unittest test_bench_shaper test_bench_merge test_bench_channel test_refine test_sps
         working-directory: network-lab/video

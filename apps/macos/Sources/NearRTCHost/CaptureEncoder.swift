@@ -27,6 +27,9 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     private(set) var maxUnit = 0
     private(set) var keyBytes = 0
     private var lastKeyframeAt = -1.0
+    /// Every picture goes to the encoder twice, the second half a frame later (see `submit`).
+    var duplicateFrames = false
+    private var fps = 0
     private(set) var width = 0
     private(set) var height = 0
     private(set) var hardware = false
@@ -35,6 +38,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     var excludeApp: String?
     /// Drawn frames instead of the screen when started with `startSynthetic`.
     private(set) var synthetic: SyntheticSource?
+    private(set) var video: VideoSource?
     /// Rebuild the capture stream when the frames it delivers run more than
     /// `captureLagLimit` behind the screen for two seconds running.
     var captureWatchdog = false
@@ -44,6 +48,11 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Worst encode latency of the current stats interval, in ms.
     private var encodeMs = 0.0
     private var submittedAt: [Int64: Double] = [:]
+    /// With the synthetic source: the click's wait for the frame that carries
+    /// it, by frame number, and what the flips of the interval cost the host.
+    private var flipWaits: [Int64: Double] = [:]
+    private var flipTotal = 0.0
+    private var flipCount = 0
     private(set) var rebuilds = 0
     private var lags: [(Double, Double)] = []
     private var lagSecond = 0.0
@@ -131,6 +140,17 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         log("synthetic \(width)x\(height) \(fps) fps target \(kbps) kbps encoder=\(hardware ? "hardware" : "software")")
     }
 
+    /// No permissions needed either: the same encoder fed by a video file.
+    func startVideo(url: URL, fps: Int, kbps: Int) throws {
+        let source = try VideoSource(url: url)
+        guard let size = source.naturalSize else { throw Failure("video has no size") }
+        try prepare(width: size.width, height: size.height, fps: fps, kbps: kbps)
+        source.onFrame = { [weak self] buffer in self?.submit(buffer, time: CMTime(seconds: monotonic(), preferredTimescale: 1_000_000_000)) }
+        source.start(fps: fps)
+        video = source
+        log("video \(size.width)x\(size.height) \(fps) fps target \(kbps) kbps encoder=\(hardware ? "hardware" : "software") \(url.path)")
+    }
+
     /// Per-interval counters for `host-stats`.
     func resetCounters() {
         skipped = 0
@@ -140,7 +160,17 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         keyBytes = 0
         statsLock.lock()
         encodeMs = 0
+        flipTotal = 0
+        flipCount = 0
         statsLock.unlock()
+    }
+
+    /// Mean of the interval's clicks from the click call to the encoder
+    /// handing back the frame that carries it, in ms; -1 without a click.
+    var flipLatencyMs: Double {
+        statsLock.lock()
+        defer { statsLock.unlock() }
+        return flipCount > 0 ? flipTotal / Double(flipCount) : -1
     }
 
     private func clearLags() {
@@ -204,6 +234,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func stop() {
         synthetic?.stop()
+        video?.stop()
         if let stream { Task { try? await stream.stopCapture() } }
     }
 
@@ -229,6 +260,7 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     private func prepare(width: Int, height: Int, fps: Int, kbps: Int) throws {
         self.width = width
         self.height = height
+        self.fps = fps
         var session: VTCompressionSession?
         let attributes = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA] as CFDictionary
         let status = VTCompressionSessionCreate(
@@ -300,11 +332,15 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
     // MARK: frames
 
     /// One BGRA frame in, one access unit out through `onFrame` (encode queue).
+    /// With `duplicateFrames` the same picture goes in again half a frame
+    /// later: nearly free to encode (every block is skipped), and a decoder
+    /// that only emits a frame once the next one is in — Qualcomm's does,
+    /// whatever its switches say — emits the real one a frame interval sooner.
     func submit(_ pixelBuffer: CVPixelBuffer, time: CMTime) {
         guard let session else { return }
         // Never let the encoder queue grow: if two frames are still being
         // encoded, this one is already stale for a live desktop.
-        guard pending < 2 else {
+        guard pending < (duplicateFrames ? 4 : 2) else {
             skipped += 1
             return
         }
@@ -321,11 +357,20 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
             forceKeyframe = false
             lastKeyframeAt = now
         }
+        let flipWait = synthetic?.flipWaitMs ?? -1
+        encode(session, pixelBuffer, time: time, key: key, now: now, flipWaitMs: flipWait)
+        if duplicateFrames {
+            encode(session, pixelBuffer, time: time + CMTime(value: 1, timescale: CMTimeScale(max(1, fps * 2))), key: false, now: now)
+        }
+    }
+
+    private func encode(_ session: VTCompressionSession, _ pixelBuffer: CVPixelBuffer, time: CMTime, key: Bool, now: Double, flipWaitMs: Double = -1) {
         pending += 1
         sequence += 1
         let number = sequence
         statsLock.lock()
         submittedAt[number] = now
+        if flipWaitMs >= 0 { flipWaits[number] = flipWaitMs }
         statsLock.unlock()
         let properties = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary : nil
         let status = VTCompressionSessionEncodeFrame(
@@ -334,10 +379,13 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
         ) { [weak self] status, flags, sampleBuffer in
                 guard let self else { return }
                 defer { self.pending -= 1 }
+                let done = monotonic()
+                var flipWait = -1.0
                 self.statsLock.lock()
                 if let at = self.submittedAt.removeValue(forKey: number) {
-                    self.encodeMs = max(self.encodeMs, (monotonic() - at) * 1000)
+                    self.encodeMs = max(self.encodeMs, (done - at) * 1000)
                 }
+                flipWait = self.flipWaits.removeValue(forKey: number) ?? -1
                 self.statsLock.unlock()
                 if status != noErr {
                     log("encode status \(status)")
@@ -347,6 +395,17 @@ final class CaptureEncoder: NSObject, SCStreamOutput, SCStreamDelegate {
                 guard let sampleBuffer, let (unit, key) = Self.accessUnit(sampleBuffer) else {
                     self.silent += 1
                     return
+                }
+                if flipWait >= 0 {
+                    // The host's whole share of a click: waiting for the frame
+                    // that carries it, then the encoder. The viewer's number
+                    // adds the transport and its own decoding and screen.
+                    let encoded = (done - now) * 1000
+                    log(String(format: "synthetic-flip {\"click_to_draw_ms\":%.1f,\"draw_to_encoded_ms\":%.1f,\"click_to_encoded_ms\":%.1f,\"t\":%.3f}", flipWait, encoded, flipWait + encoded, done))
+                    self.statsLock.lock()
+                    self.flipTotal += flipWait + encoded
+                    self.flipCount += 1
+                    self.statsLock.unlock()
                 }
                 if key {
                     self.lastKeyframeAt = monotonic()

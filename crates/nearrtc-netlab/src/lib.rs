@@ -33,6 +33,9 @@
 //!   arrive in time, abandon (and count) everything else.
 //! - [`udp_path`]: a localhost UDP packet path that sequences, reorders
 //!   and retransmits real datagrams through the reliability layer.
+//! - [`video`]: the lab transport for encrypted H.264 access units — the
+//!   authenticated UDP path, fragmentation, parity, replay and the
+//!   in-order receiver behind `neartc-video` and the mobile probe viewers.
 //! - [`json`]: the minimal strict JSON reader/writer they all share.
 
 pub mod bench;
@@ -47,6 +50,7 @@ pub mod report;
 pub mod run;
 pub mod stats;
 pub mod udp_path;
+pub mod video;
 pub mod workload;
 
 pub use bench::{

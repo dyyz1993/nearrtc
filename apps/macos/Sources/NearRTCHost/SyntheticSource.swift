@@ -16,6 +16,10 @@ final class SyntheticSource {
     private let height: Int
     private var count: Int64 = 0
     private var bright = false
+    private var clickAt = -1.0
+    /// The click's wait for the frame that carries it, in ms, set by `tick()`
+    /// for the frame about to go out; -1 when that frame carries no click.
+    private(set) var flipWaitMs = -1.0
     private(set) var drawn = 0
 
     init(width: Int, height: Int) throws {
@@ -33,6 +37,7 @@ final class SyntheticSource {
     }
 
     func start(fps: Int) {
+        renderText()
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 0.1, repeating: 1.0 / Double(fps), leeway: .milliseconds(2))
         timer.setEventHandler { [weak self] in self?.tick() }
@@ -49,7 +54,10 @@ final class SyntheticSource {
 
     /// The viewer clicked: the probe block flips on the next frame.
     func click() {
-        queue.async { [self] in bright.toggle() }
+        queue.async { [self] in
+            clickAt = monotonic()
+            bright.toggle()
+        }
     }
 
     /// Same layout as the probe target window: surround and centre block in
@@ -77,15 +85,53 @@ final class SyntheticSource {
         let block = CGRect(x: (w - side) / 2, y: (h - side) / 2, width: side, height: side)
         context.setFillColor(bright ? CGColor(gray: 0, alpha: 1) : CGColor(gray: 1, alpha: 1))
         context.fill(block)
+        // The digit goes in the block in the block's opposite colour: digits 0–9 on white, then 0–9 on black.
+        let digit = Int(count % 10)
+        if let glyph = digits[(bright ? 10 : 0) + digit] { context.draw(glyph, in: block) }
+        if let caption { context.draw(caption, in: CGRect(x: 0, y: h - 30, width: w, height: 20)) }
+        flipWaitMs = clickAt < 0 ? -1 : (monotonic() - clickAt) * 1000
+        clickAt = -1
+        onFrame?(buffer)
+    }
+
+    // AppKit's string drawing is for the main thread. Off it (the timer's
+    // queue) CoreText now and then died on a nil colour — an uncaught
+    // NSInvalidArgumentException, the host gone mid-run, three of four runs at
+    // 120 encodes a second — so both texts are drawn once, here on the main
+    // thread at start, and kept as images.
+    private var digits: [CGImage?] = []
+    private var caption: CGImage?
+
+    private func renderText() {
+        let w = CGFloat(width), h = CGFloat(height)
+        let side = min(w, h) / 2
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
-        NSAttributedString(string: "\(count % 10)", attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: side * 0.5, weight: .bold),
-            .foregroundColor: bright ? NSColor.white : NSColor.black, .paragraphStyle: paragraph,
-        ]).draw(in: block)
-        NSAttributedString(string: "NearRTC synthetic frame \(count)", attributes: [
-            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.gray, .paragraphStyle: paragraph,
-        ]).draw(in: CGRect(x: 0, y: h - 30, width: w, height: 20))
-        onFrame?(buffer)
+        func ink(_ white: Bool) -> NSColor { NSColor(srgbRed: white ? 1 : 0, green: white ? 1 : 0, blue: white ? 1 : 0, alpha: 1) }
+        func image(_ width: Int, _ height: Int, _ text: NSAttributedString, in rect: CGRect) -> CGImage? {
+            guard let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            ) else { return nil }
+            let saved = NSGraphicsContext.current
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            text.draw(in: rect)
+            NSGraphicsContext.current = saved
+            return context.makeImage()
+        }
+        let blockSize = Int(side)
+        let block = CGRect(x: 0, y: 0, width: side, height: side)
+        digits = [false, true].flatMap { bright in
+            (0...9).map { digit in
+                image(blockSize, blockSize, NSAttributedString(string: "\(digit)", attributes: [
+                    .font: NSFont.monospacedSystemFont(ofSize: side * 0.5, weight: .bold),
+                    .foregroundColor: ink(bright), .paragraphStyle: paragraph,
+                ]), in: block)
+            }
+        }
+        caption = image(width, 20, NSAttributedString(string: "NearRTC synthetic source", attributes: [
+            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1), .paragraphStyle: paragraph,
+        ]), in: CGRect(x: 0, y: 0, width: w, height: 20))
     }
 }

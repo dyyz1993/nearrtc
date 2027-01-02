@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["nearrtc-core", "nearrtc-scheduler", "nearrtc-netlab"]
+members = ["nearrtc-core", "nearrtc-scheduler", "nearrtc-netlab", "nearrtc-probe"]
 
 [workspace.package]
 edition = "2021"

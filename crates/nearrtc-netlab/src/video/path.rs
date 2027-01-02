@@ -243,7 +243,7 @@ const DELAYED: u32 = 1 << 28;
 const REPLAY: u32 = 1 << 29;
 const QUIET_PULSE: Duration = Duration::from_millis(300);
 
-pub(super) struct Path {
+pub struct Path {
     tail: OnceLock<Mutex<Tail>>,
     history: OnceLock<Mutex<replay::History>>,
     requests: Mutex<replay::Requests>,
@@ -255,10 +255,24 @@ pub(super) struct Path {
     next: AtomicU64,
     disconnected: AtomicBool,
     refreshes: AtomicU64,
+    /// Replay requests sent: a hole in one record, holes in several, a prediction.
+    asked: [AtomicU64; 3],
     held: AtomicU32,
     /// kbit/s the receiver last saw a packet train arrive at; 0 until one
     /// qualifies. Zero samples (tiny or sub-millisecond trains) keep the last.
     link: AtomicU32,
+    /// Where the single-byte keyframe request goes: stdout for the worker,
+    /// anything else for an in-process viewer.
+    command: Mutex<Box<dyn Write + Send>>,
+    /// The conceal policy: a missing record is given up after the short wait
+    /// (`receive::CONCEAL_WAIT`, 120 ms) instead of the replay budget, and
+    /// the records after it go on to the decoder.
+    conceal: AtomicBool,
+    /// The viewer's smoothed round trip in microseconds, from repair round
+    /// trips (a request to the first shard it brings back); 0 until one.
+    srtt: AtomicU32,
+    /// Set by `stop`: `run` leaves its loop within one read timeout.
+    halt: AtomicBool,
     sender: bool,
     index: u8,
 }
@@ -284,11 +298,118 @@ impl Path {
             next: AtomicU64::new(1),
             disconnected: AtomicBool::new(false),
             refreshes: AtomicU64::new(0),
+            asked: std::array::from_fn(|_| AtomicU64::new(0)),
             held: AtomicU32::new(u32::MAX),
             link: AtomicU32::new(0),
+            command: Mutex::new(Box::new(io::stdout())),
+            conceal: AtomicBool::new(false),
+            srtt: AtomicU32::new(0),
+            halt: AtomicBool::new(false),
             sender,
             index,
         }))
+    }
+
+    pub fn set_output(&self, out: Box<dyn Write + Send>) {
+        *self.command.lock().unwrap() = out;
+    }
+
+    /// Ends `run` on this path's thread: a host app that embeds the sender
+    /// stops its paths instead of exiting the process.
+    pub fn stop(&self) {
+        self.halt.store(true, Ordering::Release);
+    }
+
+    pub fn set_conceal(&self, on: bool) {
+        self.conceal.store(on, Ordering::Release);
+    }
+
+    pub fn conceal(&self) -> bool {
+        self.conceal.load(Ordering::Acquire)
+    }
+
+    /// The viewer's smoothed round trip; zero until a repair has answered.
+    pub fn srtt(&self) -> Duration {
+        Duration::from_micros(self.srtt.load(Ordering::Relaxed) as u64)
+    }
+
+    // One repair round trip: the request, then the first shard it brought
+    // back. The estimate moves an eighth of the way to each sample. A sample
+    // past one and a half times the estimate is a repair whose first answer
+    // was lost whole and whose second one answers: two trips, so it counts
+    // as half (left in whole, each lost repair pushed the estimate out —
+    // 249 ms read as 486 over one run — and the next re-ask was later
+    // still). Past twice the estimate even halved it is something else,
+    // and is left out.
+    pub fn sample_rtt(&self, sample: Duration) {
+        let current = self.srtt();
+        if sample < Duration::from_millis(1) || sample > Duration::from_secs(3) {
+            return;
+        }
+        let mut sample = sample;
+        if current > Duration::ZERO && sample > current * 3 / 2 {
+            sample /= 2;
+            if sample > current * 2 {
+                return;
+            }
+        }
+        let micros = sample.as_micros() as i64;
+        let mut old = self.srtt.load(Ordering::Relaxed);
+        loop {
+            let new = if old == 0 {
+                micros
+            } else {
+                old as i64 + (micros - old as i64) / 8
+            } as u32;
+            match self
+                .srtt
+                .compare_exchange_weak(old, new, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => return,
+                Err(current) => old = current,
+            }
+        }
+    }
+
+    /// How long the viewer waits for a repair before it asks again for the
+    /// same hole that has shown no progress: a round trip and the sender's
+    /// reaction, never under the shipped spacing. Until a repair has been
+    /// timed the trip is assumed a long one: at the floor the first holes of
+    /// a session on a 240 ms path were asked twice over, the second request
+    /// leaving before the first repair could arrive, and every duplicate
+    /// repair was another 90-datagram burst. A hole whose repair partly
+    /// arrived is asked again after [`replay::PROGRESS_GAP`] instead.
+    pub(super) fn retry(&self) -> Duration {
+        let srtt = self.srtt();
+        if srtt.is_zero() {
+            return Duration::from_millis(300);
+        }
+        (srtt + Duration::from_millis(60))
+            .clamp(Duration::from_millis(155), Duration::from_millis(600))
+    }
+
+    /// The two waits for a missing record: the replay budget of the shipped
+    /// policy, and the conceal policy's short wait. Both are the shipped
+    /// constants on a short round trip (the budget never shrinks below
+    /// `replay::WAIT`); the budget grows to cover two retries and a repair's
+    /// spread, the conceal wait is one and a half round trips. At the floor
+    /// spacing the budget is the shipped 550 ms to the millisecond; before any
+    /// round trip has been timed it is two of the assumed long retries.
+    pub fn waits(&self) -> (Duration, Duration) {
+        let hold = (self.retry() * 2 + Duration::from_millis(240))
+            .max(replay::WAIT)
+            .min(Duration::from_millis(1000));
+        (
+            hold,
+            (self.srtt() * 3 / 2).max(super::receive::CONCEAL_WAIT),
+        )
+    }
+
+    // The request bookkeeping with this path's retry spacing in place.
+    fn spaced(&self) -> std::sync::MutexGuard<'_, replay::Requests> {
+        let mut requests = self.requests.lock().unwrap();
+        requests.retry = self.retry();
+        requests
     }
 
     fn target(&self) -> SocketAddr {
@@ -335,6 +456,11 @@ impl Path {
         }
         self.held.load(Ordering::Acquire) == (AUTO | QUICK | REPLAY)
     }
+    /// No frame has been delivered yet, so the viewer has said nothing about
+    /// its arm: the receiver's cold start.
+    pub fn unindicated(&self) -> bool {
+        self.held.load(Ordering::Acquire) == u32::MAX
+    }
 
     pub fn remember(&self, id: u32, body: &[u8], independent: bool, compact: bool) {
         if let Some(history) = self.history.get() {
@@ -345,38 +471,60 @@ impl Path {
         }
     }
 
-    pub fn request_replay(&self, first: u32, flags: u8, fragments: u16) {
-        if !self
-            .requests
-            .lock()
-            .unwrap()
-            .start(first, flags, Instant::now())
-        {
-            return;
+    /// Returns whether a request went out: the viewer times the repair by it.
+    pub fn request_replay(&self, first: u32, flags: u8, fragments: replay::Shards) -> bool {
+        if !self.spaced().start(first, flags, Instant::now()) {
+            return false;
         }
         self.write_request(first, flags, fragments);
+        true
+    }
+
+    /// Like `request_replay` for a hole whose repair partly arrived: the
+    /// same hole may be named again after [`replay::PROGRESS_GAP`], not a
+    /// whole round trip — what is still missing is known, and the rest of
+    /// the first repair is not coming.
+    pub fn request_replay_after_progress(
+        &self,
+        first: u32,
+        flags: u8,
+        fragments: replay::Shards,
+    ) -> bool {
+        let mut requests = self.requests.lock().unwrap();
+        requests.retry = replay::PROGRESS_GAP;
+        if !requests.start(first, flags, Instant::now()) {
+            return false;
+        }
+        drop(requests);
+        self.write_request(first, flags, fragments);
+        true
     }
 
     // Experiment (`parallel`): a different, already proven hole may be
     // requested while an earlier request is still in flight.
-    pub fn request_replay_now(&self, first: u32, flags: u8) {
-        if !self
-            .requests
-            .lock()
-            .unwrap()
-            .start_unspaced(first, flags, Instant::now())
-        {
-            return;
+    pub fn request_replay_now(&self, first: u32, flags: u8) -> bool {
+        if !self.spaced().start_unspaced(first, flags, Instant::now()) {
+            return false;
         }
-        self.write_request(first, flags, u16::MAX);
+        self.write_request(first, flags, replay::Shards::MAX);
+        true
     }
 
-    fn write_request(&self, first: u32, flags: u8, fragments: u16) {
-        let mut data = [0u8; 7];
+    // `first ‖ flags ‖ 128 shard bits`: 21 bytes.
+    fn write_request(&self, first: u32, flags: u8, fragments: replay::Shards) {
+        let mut data = [0u8; 21];
         data[..4].copy_from_slice(&first.to_be_bytes());
         data[4] = flags;
         data[5..].copy_from_slice(&fragments.to_be_bytes());
         eprintln!("nack={first} mask={flags} shards={fragments}");
+        let kind = if flags & replay::HINT != 0 {
+            2
+        } else if (flags & replay::MASK).count_ones() > 1 {
+            1
+        } else {
+            0
+        };
+        self.asked[kind].fetch_add(1, Ordering::Relaxed);
         let _ = self.write(NACK, &data, self.target());
     }
 
@@ -402,6 +550,12 @@ impl Path {
 
     pub fn refreshes(&self) -> u64 {
         self.refreshes.load(Ordering::Relaxed)
+    }
+
+    /// Replay requests sent so far: one for a hole in a single record, ones
+    /// for holes in several records at once, twos for predictions.
+    pub fn asked(&self) -> [u64; 3] {
+        std::array::from_fn(|i| self.asked[i].load(Ordering::Relaxed))
     }
 
     pub fn offline(&self) -> bool {
@@ -451,7 +605,7 @@ impl Path {
                 self.sender
                     && (payload.len() == 16 || (self.tail.get().is_some() && payload.len() == 20))
             }
-            NACK => self.sender && self.history.get().is_some() && payload.len() == 7,
+            NACK => self.sender && self.history.get().is_some() && payload.len() == 21,
             WAKE => !self.sender && payload.len() == 16,
             VERIFY | PROOF => payload.len() == 16,
             _ => false,
@@ -481,6 +635,9 @@ impl Path {
         let mut quiet = false;
         let resumed_gap = if quick_sender { QUIET_PULSE + GAP } else { GAP };
         loop {
+            if self.halt.load(Ordering::Acquire) {
+                break;
+            }
             let now = Instant::now();
             // Once a bidirectional path falls silent, keep its NAT binding
             // alive with small probes instead of enqueuing obsolete video.
@@ -494,21 +651,27 @@ impl Path {
                 let _ = self.write(WAKE, &[0; 16], self.target());
                 next_pulse = now + RETRY;
             }
-            if !self.sender
-                && !hinted
-                && self.motion_replay()
-                && (!self.delayed() || super::lab().predict)
-            {
+            // Opt-in on every arm (NEARRTC_LAB_PREDICT): a prediction has no
+            // evidence of loss, and a sender stalled by its own machine looks
+            // the same as a burst that took four pictures — it sent four whole
+            // records back each time (the Mac at load 300: 139 repairs of 50+
+            // datagrams). The hole request, which names shards, needs no
+            // prediction: it goes out when later records prove the hole.
+            if !self.sender && !hinted && self.motion_replay() && super::lab().predict {
+                // GAP, not 45 ms: a keyframe takes the encoder 25–40 ms and
+                // spreads over 30 more, and predicting through that silence
+                // sent the keyframe back whole — 120 datagrams, and the burst
+                // made the next silence.
                 if let Some(gap) = last_data
                     .map(|t| now.duration_since(t))
-                    .filter(|&dt| dt >= Duration::from_millis(45))
+                    .filter(|&dt| dt >= GAP)
                 {
                     let first = self.complete.load(Ordering::Acquire);
-                    let request = self.requests.lock().unwrap().predict(first, gap, now);
+                    let request = self.spaced().predict(first, gap, now);
                     // Allow a second timeout to extend a shifted prediction.
                     hinted = request.is_some() || gap >= GAP;
                     if let Some((start, flags)) = request {
-                        self.write_request(start, flags, u16::MAX);
+                        self.write_request(start, flags, replay::Shards::MAX);
                     }
                 }
             }
@@ -533,9 +696,7 @@ impl Path {
                     || stalled
                         && self.motion_replay()
                         && self
-                            .requests
-                            .lock()
-                            .unwrap()
+                            .spaced()
                             .pending(self.complete.load(Ordering::Acquire), now);
                 let kind = if stalled && !pending && now >= next_request {
                     next_request = now + RETRY;
@@ -606,13 +767,25 @@ impl Path {
                     let records = history.lock().unwrap().take(
                         first,
                         data[4],
-                        u16::from_be_bytes([data[5], data[6]]),
+                        replay::Shards::from_be_bytes(data[5..21].try_into().unwrap()),
                         now,
                     );
                     if !records.is_empty() {
-                        eprintln!("replay={first} packets={}", records.len());
-                        for packet in records {
-                            let _ = self.write(MEDIA, &packet, addr);
+                        // The time is since this path started, the session's
+                        // own clock: a viewer's first seconds are read off it.
+                        eprintln!(
+                            "replay={first} packets={} at_ms={}",
+                            records.len(),
+                            origin.elapsed().as_millis()
+                        );
+                        for (n, packet) in records.iter().enumerate() {
+                            // Three datagrams a millisecond (the stream itself is
+                            // one): a repair goes out like a frame does, not as one
+                            // burst a Wi-Fi link drops whole.
+                            if n > 0 && n % 3 == 0 {
+                                std::thread::sleep(Duration::from_millis(1));
+                            }
+                            let _ = self.write(MEDIA, packet, addr);
                         }
                     }
                 }
@@ -684,7 +857,7 @@ impl Path {
                     }
                     self.refreshes.fetch_add(1, Ordering::Relaxed);
                     // Single-byte local command to the encoder supervisor.
-                    let mut out = io::stdout().lock();
+                    let mut out = self.command.lock().unwrap();
                     if out.write_all(b"K").and_then(|_| out.flush()).is_err() {
                         return;
                     }
@@ -812,6 +985,57 @@ mod tests {
     }
 
     #[test]
+    fn the_waits_are_the_shipped_ones_on_a_short_trip_and_grow_with_a_long_one() -> io::Result<()> {
+        let socket = UdpSocket::bind("127.0.0.1:0")?;
+        let peer = socket.local_addr()?;
+        let path = Path::new(socket, peer, &[3; 32], 0, false)?;
+        let ms = Duration::from_millis;
+        let shipped = (replay::WAIT, super::super::receive::CONCEAL_WAIT);
+        // A cold start: no frame delivered, so no arm named yet; the
+        // receiver holds and repairs as the replay arm until one is.
+        assert!(path.unindicated());
+        assert!(!path.motion_replay());
+        path.set_hold(AUTO | QUICK | REPLAY);
+        assert!(!path.unindicated());
+        assert!(path.motion_replay());
+        path.set_hold(u32::MAX);
+        // No repair timed yet: the trip is assumed long, and the budget
+        // covers two of those retries (a 240 ms path asked each hole twice
+        // at join under the floor spacing, before its repair could arrive).
+        assert_eq!(path.retry(), ms(300));
+        assert_eq!(path.waits(), (ms(840), super::super::receive::CONCEAL_WAIT));
+        assert_eq!(replay::window(ms(840)), replay::WINDOW + 17);
+        path.sample_rtt(ms(80));
+        assert_eq!(path.srtt(), ms(80));
+        assert_eq!(path.retry(), ms(155));
+        assert_eq!(path.waits(), shipped);
+        assert_eq!(replay::window(shipped.0), replay::WINDOW);
+        // An eighth of the way to each sample; an absurd one is ignored.
+        path.sample_rtt(ms(120));
+        assert_eq!(path.srtt(), ms(85));
+        path.sample_rtt(Duration::from_secs(5));
+        assert_eq!(path.srtt(), ms(85));
+        // A repair answered only by its second attempt reads as two round
+        // trips and counts as one: 282 ms is 141, an eighth of the way on.
+        path.sample_rtt(ms(282));
+        assert_eq!(path.srtt(), ms(92));
+        // More than twice the estimate even halved is not a round trip.
+        path.sample_rtt(ms(400));
+        assert_eq!(path.srtt(), ms(92));
+        // A long trip: two retries and a keyframe's spread to hold, one and a
+        // half round trips to conceal, and a window that covers the whole wait.
+        path.srtt.store(400_000, Ordering::Relaxed);
+        let (hold, conceal) = path.waits();
+        assert_eq!((hold, conceal), (replay::LONGEST, ms(600)));
+        assert_eq!(replay::window(hold), replay::WINDOW_MAX);
+        path.srtt.store(250_000, Ordering::Relaxed);
+        let (hold, _) = path.waits();
+        assert_eq!(hold, ms(860));
+        assert_eq!(replay::window(hold), replay::WINDOW + 18);
+        Ok(())
+    }
+
+    #[test]
     fn motion_requests_are_authenticated_and_opt_in() -> io::Result<()> {
         let bind = || UdpSocket::bind("127.0.0.1:0");
         let socket = bind()?;
@@ -820,7 +1044,8 @@ mod tests {
         let rx = Path::new(bind()?, peer, &[3; 32], 0, false)?;
         let mut wire = [0; MAX];
         let mut window = Window::default();
-        let request = [0, 0, 0, 2, 1, 0, 4];
+        let mut request = [0u8; 21];
+        request[4] = 1;
         rx.write(NACK, &request, peer)?;
         let len = tx.socket.recv_from(&mut wire)?.0;
         assert!(tx.open(&wire[..len], &mut window).is_none());
@@ -833,7 +1058,7 @@ mod tests {
             Some((NACK, 1, &request[..]))
         );
         assert!(tx.open(&wire[..len], &mut window).is_none());
-        rx.write(NACK, &request[..6], peer)?;
+        rx.write(NACK, &request[..20], peer)?;
         let len = tx.socket.recv_from(&mut wire)?.0;
         assert!(tx.open(&wire[..len], &mut window).is_none());
         rx.set_hold(AUTO | QUICK | REPLAY);
