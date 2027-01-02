@@ -12,6 +12,14 @@ jobs:
         run: cargo fmt --manifest-path crates/Cargo.toml --all -- --check
       - name: Test workspace
         run: cargo test --manifest-path crates/Cargo.toml --workspace --locked
+      - name: Build the video worker
+        run: cargo build --manifest-path crates/Cargo.toml --locked --release --bin neartc-video
+      # The host → viewer loopback below runs it without building again.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neartc-video-linux-x86_64
+          path: crates/target/release/neartc-video
+          if-no-files-found: error
   rust-windows-x86_64:
     runs-on: windows-latest
     steps:
@@ -66,6 +74,28 @@ jobs:
           name: libnearrtc_probe-aarch64-linux-android
           path: crates/target/aarch64-linux-android/release/libnearrtc_probe.so
           if-no-files-found: error
+  # The Python host (apps/windows/host.py: any raw or screen source through
+  # libx264 to the supervisor's record input) end to end with the lab viewer
+  # on one machine, synthetic source, through the 240 ms + 3 % shaper. The
+  # same script is the Windows host's smoke test on a real machine.
+  host-viewer-loopback:
+    needs: [rust-linux-x86_64, rust-windows-x86_64]
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: neartc-video-${{ runner.os == 'Windows' && 'windows-x86_64' || 'linux-x86_64' }}
+          path: crates/target/release
+      - run: pip install av numpy cryptography
+      - name: Host to viewer through the pairing directory
+        run: python -B apps/windows/loopback.py --seconds 10 --shape delay=120,loss=3
   # The two-host bench's stdlib-only parts (UDP forwarder, control channel,
   # offline merge, rate controller) on the platforms the product targets.
   lab-python-windows:
