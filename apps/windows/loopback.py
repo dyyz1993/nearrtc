@@ -55,6 +55,12 @@ def main():
     parser.add_argument("--quiet", type=float, default=6.0, help="seconds without a record before the viewer is stopped")
     args = parser.parse_args()
 
+    # The supervisor spawns the worker from the tree; a CI artifact copy may
+    # have lost its executable bit.
+    worker = REPO / "crates" / "target" / "release" / "neartc-video"
+    if worker.exists() and not os.access(worker, os.X_OK) and os.name != "nt":
+        os.chmod(worker, 0o755)
+
     import av
 
     # A fresh secret for the loop; it goes to the children's environment and
