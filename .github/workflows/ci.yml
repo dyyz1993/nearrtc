@@ -100,6 +100,27 @@ jobs:
       - run: pip install av numpy cryptography
       - name: Host to viewer through the pairing directory
         run: python -B apps/windows/loopback.py --seconds 10 --shape delay=120,loss=3
+  # The iOS probe as a device build, ad-hoc signed on the runner: a Mac with
+  # the development identity re-signs it with a profile that covers the phone
+  # (apps/ios/NearRTCProbe/sign-device.sh). The simulator build stays on a
+  # cloud Mac with the lab (run-sim.sh).
+  ios-probe-device:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - name: Build the probe for a device
+        run: apps/ios/NearRTCProbe/build.sh apps/ios/NearRTCProbe/build ios
+      # ditto keeps the executable bit; a bare artifact upload does not.
+      - name: Package
+        run: cd apps/ios/NearRTCProbe/build && ditto -c -k --keepParent NearRTCProbe.app NearRTCProbe-ios.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NearRTCProbe-ios-device
+          path: apps/ios/NearRTCProbe/build/NearRTCProbe-ios.zip
+          if-no-files-found: error
   # The two-host bench's stdlib-only parts (UDP forwarder, control channel,
   # offline merge, rate controller) on the platforms the product targets.
   lab-python-windows:
