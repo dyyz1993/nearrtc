@@ -56,7 +56,8 @@ def encoder_options(name, keyint, kbps):
             f":vbv-maxrate={kbps}:vbv-bufsize={kbps // 10}",
         }
     if name == "h264_mf":
-        return {"rate_control": "cbr", "scenario": "display_remoting", "quality": "speed"}
+        # `quality` here is a 0–100 number, not a preset.
+        return {"rate_control": "cbr", "scenario": "display_remoting"}
     if name == "h264_nvenc":
         return {"preset": "p1", "tune": "ull", "rc": "cbr", "bf": 0, "zerolatency": 1, "forced-idr": 1, "no-scenecut": 1}
     if name == "h264_qsv":
@@ -82,6 +83,10 @@ def open_encoder(name, size, fps, kbps, keyint):
     codec.max_b_frames = 0
     if name == "libx264":
         codec.thread_count = 3
+    if name == "h264_mf":
+        # Media Foundation reads the generic LOW_DELAY flag as its own
+        # AVLowLatencyMode (AV_CODEC_FLAG_LOW_DELAY).
+        codec.flags = codec.flags | (1 << 18)
     codec.options = encoder_options(name, keyint, kbps)
     codec.open()
     return codec
@@ -101,7 +106,7 @@ def available_encoders():
             open_encoder(name, (64, 64), 30, 1000, 30)
             found[name] = "ok"
         except Exception as error:  # noqa: BLE001 — any failure means "not here"
-            found[name] = f"{type(error).__name__}: {str(error).strip()[:80]}"
+            found[name] = f"{type(error).__name__}: {str(error).strip()[:160]}"
     return found
 
 
